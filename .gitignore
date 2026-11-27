@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+*.html
+!demo_report.html
+.DS_Store
+demo_figures/

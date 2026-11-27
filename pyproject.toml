@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cdisc-efficacy-agent"
+version = "0.1.0"
+description = "AI-generated efficacy graphics straight from ADaM: Kaplan-Meier, swimmer and waterfall plots plus a verified read-out"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Giri" }]
+keywords = ["cdisc", "adam", "adtte", "kaplan-meier", "efficacy", "oncology", "pfs", "clinical", "pharma"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Healthcare Industry",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+]
+dependencies = [
+    "pyreadstat>=1.2",
+    "matplotlib>=3.6",
+    "pandas>=2.0",
+]
+
+[project.scripts]
+efficacy-agent = "efficacy_agent:main"
+
+[project.urls]
+Homepage = "https://github.com/girishkankipati2-pixel/efficacy-agent"
+
+[tool.setuptools]
+py-modules = ["efficacy_agent"]
