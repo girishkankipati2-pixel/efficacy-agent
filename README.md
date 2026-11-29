@@ -10,8 +10,10 @@ Given a study folder with `ADSL.xpt` and `ADTTE.xpt`, `efficacy-agent`
 renders a **Kaplan-Meier curve by treatment arm** and a **swimmer plot**
 (one bar per subject), writes a **deterministic narration** of what the
 graphics show, and **verifies every number** in that narration by
-recomputing it from the datasets with independent code. If `ADRS.xpt`
-is present it also renders a **waterfall plot** of percent change.
+recomputing it from the datasets with independent code. If `ADTR.xpt`
+is present it also renders a **waterfall plot** of percent change from
+the tumour measurements there; when there is no ADTR, the percent
+change is read from `ADRS.xpt` instead.
 The output is one self-contained HTML report — no upload, no server,
 your data never leaves your machine.
 
@@ -45,9 +47,14 @@ efficacy-agent --study <study-folder> --out report.html
 ```
 
 The study folder must contain `ADSL.xpt` and `ADTTE.xpt` at the root or
-in an `adam/` subfolder. `ADRS.xpt` is optional: when present and it
-carries a percent-change parameter, a waterfall plot is added; when
-absent, the waterfall is skipped and the report says so. A console
+in an `adam/` subfolder. `ADTR.xpt` is optional and is the preferred
+source for the waterfall plot: when present and it carries a
+percent-change parameter (PARAMCD containing `PCHG`, or a PARAM
+containing "percent change"), the waterfall is drawn from ADTR; when
+ADTR is absent or has no percent-change parameter, the percent change
+is read from `ADRS.xpt` instead. When neither carries one, the
+waterfall is skipped and the report says so — including which dataset
+the percent change came from when it is drawn. A console
 summary is printed and the self-contained HTML report (figures embedded
 as base64 PNGs) is written to `--out`.
 
@@ -100,7 +107,8 @@ says so in the report.
 |---|---|---|
 | `ADTTE` | Yes | `USUBJID`, `PARAM`, `PARAMCD`, `AVAL`, `CNSR`; `TRTP` preferred for arm |
 | `ADSL` | Yes | `USUBJID`; `TRT01P` as the arm fallback when ADTTE has no `TRTP` |
-| `ADRS` | No | Waterfall plot when a percent-change parameter is present |
+| `ADTR` | No | Waterfall plot — the preferred percent-change source (`PARAMCD` containing `PCHG`, or `PARAM` containing "percent change"); `ADY` and/or `VISITNUM`/`AVISIT` for the spider timepoints in the web app |
+| `ADRS` | No | Response categories (`AVALC` CR/PR/SD/PD/NE) for the waterfall colours, swimmer markers and response summary; the fallback percent-change source when ADTR has none |
 
 `CNSR` must be 0 (event) or 1 (censored). A single-arm study works
 (the arm comparison language is dropped). An arm with no events reports
@@ -113,12 +121,16 @@ message.
   data shows, it does not interpret clinical meaning, and it never tests.
 - The endpoint-direction rule is a `PARAMCD` heuristic (see the table
   above); novel endpoints need a human to confirm the direction.
-- The waterfall plot is experimental: ADRS layouts vary widely, so the
-  tool picks a percent-change parameter by preference order (PCHG /
-  PCTCHG / CHG, then a parameter whose name contains "percent change",
-  then any numeric parameter) and skips the plot with a note when none
-  fits.
+- The waterfall plot is experimental: ADaM layouts vary widely, so the
+  tool picks a percent-change parameter by preference order (PARAMCD
+  `PCHG` / `PCTCHG` / `CHG`, then a PARAMCD containing `PCHG`, then a
+  parameter whose name contains "percent change", then — ADRS only — any
+  numeric parameter) and skips the plot with a note when none fits. The
+  ADTR pick is strict: an ADTR carrying only measurements (e.g.
+  `SUMDIAM`) is never plotted as percent change; the tool falls back to
+  ADRS instead.
 - Only values needed by the method are read (`AVAL`, `CNSR`, treatment
   arm); no other subject-level values are inspected.
 - Response categories on the waterfall use `AVALC` when present
-  (CR/PR/SD/PD/NE); without it, bars are a single colour.
+  (CR/PR/SD/PD/NE); without it, the subject's best overall response
+  from ADRS is used; without that, bars are a single colour.

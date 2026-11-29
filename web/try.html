@@ -93,6 +93,25 @@
   .group-legend .gl-title { font-weight:700; }
   .group-legend .gl-item { display:inline-flex; align-items:center; gap:6px; }
   .group-legend .gl-swatch { width:14px; height:14px; border-radius:3px; display:inline-block; }
+  .km-controls { margin:0 0 14px; }
+  .km-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:14px; }
+  .km-row .tlabel { font-weight:600; color:var(--muted); }
+  .km-arm { display:inline-flex; align-items:center; gap:6px; font-weight:600; cursor:pointer; }
+  .km-arm input, .km-compare input, .km-ci input { accent-color:var(--navy); }
+  .km-arm input:disabled { cursor:not-allowed; }
+  .km-swatch { width:12px; height:12px; border-radius:3px; display:inline-block; }
+  .km-compare, .km-ci { display:inline-flex; align-items:center; gap:6px; font-weight:600; cursor:pointer; }
+  .km-row select { min-width:0; padding:7px 10px; font-size:14px; }
+  .km-row select:disabled { opacity:.5; }
+  .panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; }
+  .bar-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; font-size:14px; }
+  .bar-row .tlabel { font-weight:600; color:var(--muted); }
+  .bar-row select { min-width:0; padding:7px 10px; font-size:14px; }
+  .forest-table td { padding:4px 6px; }
+  .forest-table input { width:100%; box-sizing:border-box; padding:6px 8px; font-size:14px; font:inherit; border:1.5px solid var(--line); border-radius:6px; }
+  .forest-table input:focus { outline:2px solid var(--blue); outline-offset:0; border-color:var(--blue); }
+  .forest-del { border:none; background:none; cursor:pointer; font-size:15px; color:var(--muted); padding:4px 8px; }
+  .forest-del:hover { color:#b91c1c; }
   .pass { color:var(--green); font-weight:700; }
   .fail { color:var(--red); font-weight:700; }
   .verdict { font-size:18px; }
@@ -150,9 +169,21 @@
           </div>
           <div class="drop" id="drop-adrs">
             <b>ADRS.xpt</b> <span class="opt">optional</span>
-            <p>Response data — needed for the waterfall and spider plots.</p>
+            <p>Response data — response categories for the waterfall colours, swimmer markers and response summary; also the fallback percent-change source.</p>
             <div class="fname" id="adrs-name"></div>
             <input type="file" id="file-adrs" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adtr">
+            <b>ADTR.xpt</b> <span class="opt">optional</span>
+            <p>Tumor results — the preferred source of percent change for the waterfall and spider plots.</p>
+            <div class="fname" id="adtr-name"></div>
+            <input type="file" id="file-adtr" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adae">
+            <b>ADAE.xpt</b> <span class="opt">optional</span>
+            <p>Adverse events — needed for AE incidence on the Bar charts tab.</p>
+            <div class="fname" id="adae-name"></div>
+            <input type="file" id="file-adae" accept=".xpt">
           </div>
         </div>
         <p class="note">You can also drag files onto the boxes above. Files are never sent anywhere — they are parsed in this page with the same rules as the command-line tool.</p>
@@ -163,7 +194,7 @@
         <div class="actions">
           <button class="btn" id="run" disabled>Run efficacy-agent</button>
           <button class="btn ghost" id="demo">Try with the CDISC pilot data</button>
-          <button class="btn ghost" id="demo-syn">Try with synthetic data (all four plots)</button>
+          <button class="btn ghost" id="demo-syn">Try with synthetic data (all plots)</button>
         </div>
         <p class="privacy-line"><b>Privacy:</b> your files are read in your browser only. Nothing is uploaded to any server, and nothing you choose is stored or sent anywhere.</p>
       </div>
@@ -177,10 +208,12 @@
       <ul class="tight">
         <li><strong>ADSL.xpt</strong> with USUBJID (and TRT01P if ADTTE has no TRTP).</li>
         <li><strong>ADTTE.xpt</strong> with USUBJID, PARAM, PARAMCD, AVAL and CNSR — one row per subject per endpoint, CNSR 0 for an event and 1 for censored.</li>
-        <li><strong>ADRS.xpt</strong> (optional) with PARAMCD, PARAM, AVAL and AVALC for the waterfall plot — and AVISIT / VISITNUM for the spider plot, one row per subject per visit.</li>
+        <li><strong>ADRS.xpt</strong> (optional) with PARAMCD, PARAM, AVAL and AVALC for the response categories — and AVISIT / VISITNUM for the swimmer markers. Also feeds the response summary on the Bar charts tab, and is the fallback percent-change source when no ADTR is provided.</li>
+        <li><strong>ADTR.xpt</strong> (optional, preferred for the waterfall and spider plots) with USUBJID, PARAM/PARAMCD, AVAL and ADY and/or VISITNUM/AVISIT — the percent-change parameter (PARAMCD containing PCHG, or PARAM containing "percent change") is read from ADTR first; when ADTR has no percent-change parameter, the ADRS percent change is used instead.</li>
+        <li><strong>ADAE.xpt</strong> (optional) with USUBJID and AEDECOD (plus AEBODSYS for the system-organ-class panels) for AE incidence on the Bar charts tab.</li>
         <li>The same files the command-line tool takes: <code>efficacy-agent --study &lt;folder&gt; --out report.html</code></li>
       </ul>
-      <p class="note">The narration describes; it does not test. No p-value, hazard ratio, or confidence interval is ever computed — in the browser version or the command-line tool.</p>
+      <p class="note">The narration describes; it does not test. No p-value, hazard ratio, or between-arm confidence interval is ever computed — in the browser version or the command-line tool. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm's own survival probability.</p>
     </section>
 
   </div>

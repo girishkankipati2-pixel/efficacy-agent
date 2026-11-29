@@ -1,9 +1,11 @@
 """efficacy-agent — AI-generated efficacy graphics straight from ADaM.
 
-Reads ADaM time-to-event data (ADTTE + ADSL, ADRS optional) from a study
-folder and produces a self-contained HTML report: Kaplan-Meier curves by
-treatment arm, a swimmer plot, a waterfall plot when response data exist,
-and a deterministic narration of what the graphics show.
+Reads ADaM time-to-event data (ADTTE + ADSL, ADTR and ADRS optional) from
+a study folder and produces a self-contained HTML report: Kaplan-Meier
+curves by treatment arm, a swimmer plot, a waterfall plot when
+percent-change data exist, and a deterministic narration of what the
+graphics show. The waterfall percent change is read from ADTR first
+(tumour measurements live in ADTR, not ADRS) and falls back to ADRS.
 
 The narration is generated from computed statistics only. Every number it
 states is recomputed by independent code and checked before the report is
@@ -81,7 +83,12 @@ def _require_columns(df, columns, dataset):
 
 
 def load_study(study_dir, paramcd=None):
-    """Load ADSL, ADTTE and (optionally) ADRS. Returns (adtte, adsl, adrs)."""
+    """Load ADSL, ADTTE and (optionally) ADRS and ADTR.
+
+    Returns (adtte, adsl, adrs, adtr, paramcd). Unreadable ADRS/ADTR are
+    treated as absent (None) — the waterfall is skipped or falls back —
+    never a failure.
+    """
     if not os.path.isdir(study_dir):
         raise EfficacyError(f"study folder not found: {study_dir}")
     adtte_path = _find_dataset(study_dir, "adtte")
@@ -107,6 +114,13 @@ def load_study(study_dir, paramcd=None):
             adrs, _ = pyreadstat.read_xport(adrs_path)
         except Exception:
             adrs = None  # unreadable ADRS: skip the waterfall, do not fail
+    adtr = None
+    adtr_path = _find_dataset(study_dir, "adtr")
+    if adtr_path is not None:
+        try:
+            adtr, _ = pyreadstat.read_xport(adtr_path)
+        except Exception:
+            adtr = None  # unreadable ADTR: fall back to ADRS, do not fail
 
     _require_columns(adtte, ["USUBJID", "PARAM", "PARAMCD", "AVAL", "CNSR"],
                      "ADTTE")
@@ -137,7 +151,7 @@ def load_study(study_dir, paramcd=None):
     if bad_cnsr:
         raise EfficacyError(
             f"ADTTE CNSR must be 0 (event) or 1 (censored); found {bad_cnsr}")
-    return adtte, adsl, adrs, paramcd
+    return adtte, adsl, adrs, adtr, paramcd
 
 
 def resolve_arm(adtte, adsl):
@@ -313,49 +327,129 @@ def render_swimmer(adtte, stats, param_label, study_label):
     return _png_bytes(fig)
 
 
-def pick_waterfall_param(adrs):
-    """Choose a percent-change parameter from ADRS, or return None.
+def pick_waterfall_param(df, strict=False):
+    """Choose a percent-change parameter from a dataset, or return None.
 
-    Prefers PARAMCD PCHG/PCTCHG/CHG or PARAM containing 'percent change',
-    else any parameter with numeric AVAL. Returns (paramcd, rows) or None.
+    Prefers PARAMCD PCHG/PCTCHG/CHG, then a PARAMCD containing "PCHG",
+    then a PARAM containing "percent change", else any parameter with
+    numeric AVAL. Returns (paramcd, rows) or None.
+
+    The last step — any parameter with a numeric AVAL — is the ADRS
+    fallback for oddly-labelled response data. `strict` skips it: an
+    ADTR that carries only measurements (e.g. SUMDIAM, the sum of target
+    lesion diameters) must NOT be plotted as percent change — a strict
+    miss falls back to ADRS instead.
     """
-    if adrs is None or len(adrs) == 0:
+    if df is None or len(df) == 0:
         return None
     for col in ("PARAMCD", "PARAM", "AVAL"):
-        if col not in adrs.columns:
+        if col not in df.columns:
             return None
     for code in ("PCHG", "PCTCHG", "CHG"):
-        sub = adrs[adrs["PARAMCD"] == code]
+        sub = df[df["PARAMCD"] == code]
         if len(sub) and sub["AVAL"].notna().any():
             return code, sub
-    mask = adrs["PARAM"].astype(str).str.contains(
+    codes = sorted(str(c) for c in df["PARAMCD"].dropna().unique())
+    for code in codes:
+        if "PCHG" not in code.upper():
+            continue
+        sub = df[df["PARAMCD"] == code]
+        if len(sub) and sub["AVAL"].notna().any():
+            return str(code), sub
+    mask = df["PARAM"].astype(str).str.contains(
         "percent change", case=False, na=False)
-    sub = adrs[mask]
+    sub = df[mask]
     if len(sub) and sub["AVAL"].notna().any():
         return str(sub["PARAMCD"].iloc[0]), sub
-    for code in sorted(adrs["PARAMCD"].dropna().unique()):
-        sub = adrs[adrs["PARAMCD"] == code]
+    if strict:
+        return None
+    for code in codes:
+        sub = df[df["PARAMCD"] == code]
         if len(sub) and sub["AVAL"].notna().any():
             return str(code), sub
     return None
 
 
-def render_waterfall(adrs, param_label):
+def resolve_pchg_source(adtr, adrs):
+    """Percent-change source for the waterfall plot: ADTR first (strict),
+    ADRS as the fallback. Returns (source, paramcd, rows) or
+    (None, None, None) when neither carries a percent-change parameter.
+    """
+    if adtr is not None:
+        picked = pick_waterfall_param(adtr, strict=True)
+        if picked is not None:
+            code, sub = picked
+            return "ADTR", code, sub
+    if adrs is not None:
+        picked = pick_waterfall_param(adrs, strict=False)
+        if picked is not None:
+            code, sub = picked
+            return "ADRS", code, sub
+    return None, None, None
+
+
+def bor_by_subject(adrs):
+    """Best overall response per subject from ADRS, or None.
+
+    Picks the response parameter the same way the web page does
+    (PARAMCD OVR/BOR/RESP/ORR/OVRL, then a PARAM containing "response",
+    then the parameter with the most CR/PR rows) and returns
+    {USUBJID: best AVALC} with CR > PR > SD > PD > NE.
+    """
+    if adrs is None or len(adrs) == 0:
+        return None
+    for col in ("PARAMCD", "AVALC"):
+        if col not in adrs.columns:
+            return None
+    cats = {"CR", "PR", "SD", "PD", "NE"}
+    sub = adrs[adrs["AVALC"].astype(str).isin(cats)]
+    if len(sub) == 0:
+        return None
+    for code in ("OVR", "BOR", "RESP", "ORR", "OVRL"):
+        rows = sub[sub["PARAMCD"] == code]
+        if len(rows):
+            break
+    else:
+        mask = sub["PARAM"].astype(str).str.contains(
+            "response", case=False, na=False) if "PARAM" in sub.columns else None
+        rows = sub[mask] if mask is not None and mask.any() else None
+        if rows is None or len(rows) == 0:
+            counts = (sub[sub["AVALC"].isin(["CR", "PR"])]
+                      .groupby("PARAMCD").size())
+            if len(counts) == 0:
+                return None
+            rows = sub[sub["PARAMCD"] == counts.idxmax()]
+    rank = {"CR": 0, "PR": 1, "SD": 2, "PD": 3, "NE": 4}
+    bor = {}
+    for _, r in rows.iterrows():
+        u = str(r["USUBJID"])
+        c = str(r["AVALC"])
+        if u not in bor or rank[c] < rank[bor[u]]:
+            bor[u] = c
+    return bor or None
+
+
+def render_waterfall(rows, source, code, param_label, resp_by_sub=None):
     """Figure 3: waterfall of percent change, coloured by response category.
 
-    Returns (PNG bytes, note) or (None, note) when ADRS has no usable
-    percent-change parameter. Experimental: ADRS layouts vary widely.
+    `rows` are the resolved percent-change rows (from ADTR or ADRS),
+    `source` names the dataset they came from. Bar colours come from the
+    row's own AVALC when present, else from the subject's best overall
+    response in ADRS (ADTR rows carry no response category), else grey.
+    Returns (PNG bytes, note) or (None, note) when there is no usable
+    percent-change parameter. Experimental: ADaM layouts vary widely.
     """
-    picked = pick_waterfall_param(adrs)
-    if picked is None:
-        return None, "ADRS present but no usable percent-change parameter found; waterfall skipped."
-    code, sub = picked
-    sub = sub.dropna(subset=["AVAL"]).sort_values("AVAL")
+    if rows is None or len(rows) == 0:
+        return None, ("No usable percent-change parameter found in ADTR "
+                      "or ADRS; waterfall skipped.")
+    sub = rows.dropna(subset=["AVAL"]).sort_values("AVAL")
     resp_colors = {"CR": "#059669", "PR": "#2563eb", "SD": "#d97706",
                    "PD": "#dc2626", "NE": "#6b7280"}
     colors = []
     for _, r in sub.iterrows():
         cat = str(r["AVALC"]) if "AVALC" in sub.columns and r["AVALC"] == r["AVALC"] else ""
+        if not cat and resp_by_sub:
+            cat = resp_by_sub.get(str(r["USUBJID"]), "")
         colors.append(resp_colors.get(cat, "#6b7280"))
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.bar(range(len(sub)), sub["AVAL"].tolist(), color=colors, width=0.8)
@@ -366,11 +460,12 @@ def render_waterfall(adrs, param_label):
     ax.axhline(0, color="#374151", linewidth=0.8)
     ax.set_xlabel("Subjects (sorted by percent change)")
     ax.set_ylabel("Percent change from baseline (%)")
-    ax.set_title(f"Waterfall Plot: {param_label} ({code}, n={len(sub)})")
+    ax.set_title(f"Waterfall Plot: {param_label} ({source} {code}, n={len(sub)})")
     ax.legend(fontsize=9)
     ax.grid(True, axis="y", alpha=0.25)
     fig.tight_layout()
-    return _png_bytes(fig), f"Waterfall from ADRS parameter {code} (n={len(sub)})."
+    return _png_bytes(fig), (f"Waterfall from {source} parameter {code} "
+                             f"(n={len(sub)}).")
 
 
 # ----------------------------------------------------------------------
@@ -629,7 +724,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="efficacy-agent",
         description="Generate efficacy graphics and a verified read-out "
-                    "straight from ADaM (ADTTE + ADSL, ADRS optional).")
+                    "straight from ADaM (ADTTE + ADSL, ADTR/ADRS optional).")
     parser.add_argument("--study", required=True,
                         help="study folder with ADSL.xpt and ADTTE.xpt "
                              "(at the root or in an adam/ subfolder)")
@@ -644,7 +739,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        adtte, adsl, adrs, paramcd = load_study(args.study, args.param)
+        adtte, adsl, adrs, adtr, paramcd = load_study(args.study, args.param)
         adtte, arm_source = resolve_arm(adtte, adsl)
     except EfficacyError as exc:
         print(f"efficacy-agent: error: {exc}", file=sys.stderr)
@@ -673,14 +768,25 @@ def main(argv=None):
         "The narration describes; it does not test. No p-value, hazard "
         "ratio, or confidence interval is computed.",
     ]
-    if adrs is None:
-        notes.append("No ADRS.xpt found: waterfall plot skipped.")
+    if adrs is None and adtr is None:
+        notes.append("No ADTR or ADRS found: waterfall plot skipped.")
         waterfall_png = None
     else:
-        waterfall_png, wf_note = render_waterfall(adrs, param_label)
-        notes.append(wf_note)
-        if waterfall_png is not None:
-            figures.append(("Figure 3: Waterfall plot", waterfall_png))
+        source, code, rows = resolve_pchg_source(adtr, adrs)
+        if source is None:
+            notes.append("ADTR and/or ADRS present but no usable "
+                         "percent-change parameter found; waterfall skipped.")
+            waterfall_png = None
+        else:
+            if adtr is not None and source == "ADRS":
+                notes.append("ADTR present but no percent-change parameter "
+                             "found in it; waterfall uses ADRS instead.")
+            waterfall_png, wf_note = render_waterfall(
+                rows, source, code, param_label,
+                resp_by_sub=bor_by_subject(adrs))
+            notes.append(wf_note)
+            if waterfall_png is not None:
+                figures.append(("Figure 3: Waterfall plot", waterfall_png))
     if args.figures_dir:
         os.makedirs(args.figures_dir, exist_ok=True)
         for i, (title, png) in enumerate(figures, start=1):

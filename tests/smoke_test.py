@@ -60,7 +60,7 @@ def main():
                        "not reached", "16 subjects", "0.626"]:
             check(f"pilot report contains {needle!r}", needle in html)
         check("pilot verification all pass", "ALL CHECKS PASSED" in html)
-        check("pilot no waterfall (no ADRS)", "No ADRS.xpt found" in html)
+        check("pilot no waterfall (no ADRS)", "No ADTR or ADRS found" in html)
         check("pilot no p-value computed",
               "No p-value, hazard ratio, or confidence interval is computed"
               in html)
