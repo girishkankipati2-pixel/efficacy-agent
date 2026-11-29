@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>efficacy-agent — AI-generated efficacy graphics straight from ADaM</title>
-<meta name="description" content="efficacy-agent turns ADaM time-to-event data (ADTTE + ADSL) into Kaplan-Meier curves, swimmer plots and waterfall plots, with a deterministic narration that verifies every number.">
+<title>Try it — efficacy-agent</title>
+<meta name="description" content="Upload your own ADSL and ADTTE files and run efficacy-agent entirely in your browser. Nothing is uploaded to any server.">
 <style>
   :root {
     --navy:#0b1f3a; --navy2:#12294d; --blue:#1f6feb; --teal:#0ea5a4; --ink:#1c2733;
-    --muted:#5b6b7a; --line:#e3e8ee; --bg:#f6f8fb; --card:#ffffff; --green:#137333;
+    --muted:#5b6b7a; --line:#e3e8ee; --bg:#f6f8fb; --card:#ffffff; --green:#137333; --red:#dc2626;
     --grad:linear-gradient(135deg,#0b1f3a 0%,#123a6d 55%,#0e5a6d 100%);
   }
   * { box-sizing:border-box; }
@@ -17,103 +17,111 @@
   a { color:var(--blue); }
   .wrap { max-width:960px; margin:0 auto; padding:0 20px; }
 
-  /* ---- top nav ---- */
   nav { position:sticky; top:0; z-index:20; background:rgba(11,31,58,.92); backdrop-filter:blur(8px); border-bottom:1px solid rgba(255,255,255,.12); }
   nav .wrap { display:flex; align-items:center; gap:22px; height:52px; }
   nav .brand { color:#fff; font-weight:700; text-decoration:none; font-size:16px; }
   nav .brand code { background:rgba(255,255,255,.14); padding:2px 8px; border-radius:6px; font-size:14px; }
   nav a.nlink { color:#c7d3e0; text-decoration:none; font-size:14px; }
   nav a.nlink:hover { color:#fff; }
+  nav a.nlink.active { color:#fff; font-weight:600; }
   nav .spacer { flex:1; }
   nav .ver { color:#9fe8c9; font-size:13px; font-weight:600; }
 
-  /* ---- hero ---- */
-  header { background:var(--grad); color:#fff; padding:72px 0 60px; position:relative; overflow:hidden; }
+  header { background:var(--grad); color:#fff; padding:56px 0 48px; position:relative; overflow:hidden; }
   header::after { content:""; position:absolute; right:-120px; top:-120px; width:420px; height:420px; border-radius:50%; background:radial-gradient(circle,rgba(14,165,164,.35),transparent 65%); }
-  header h1 { margin:0 0 10px; font-size:46px; line-height:1.1; letter-spacing:-1px; position:relative; z-index:1; }
-  header h1 code { font-size:.72em; background:rgba(255,255,255,.14); padding:3px 12px; border-radius:8px; vertical-align:middle; }
-  header .tagline { margin:0 0 26px; font-size:20px; color:#cfe0f2; max-width:660px; position:relative; z-index:1; }
-  .hero-cta { display:flex; gap:12px; flex-wrap:wrap; position:relative; z-index:1; }
-  .btn { display:inline-block; background:#fff; color:var(--navy); font-weight:700; text-decoration:none; padding:12px 22px; border-radius:9px; }
-  .btn.ghost { background:transparent; color:#fff; border:1.5px solid rgba(255,255,255,.6); }
-  .btn.ghost:hover { border-color:#fff; }
+  header h1 { margin:0 0 8px; font-size:38px; line-height:1.15; letter-spacing:-.5px; position:relative; z-index:1; }
+  header p { margin:0; font-size:18px; color:#cfe0f2; max-width:660px; position:relative; z-index:1; }
+  header p.privacy { margin-top:16px; font-size:14.5px; color:#9fe8c9; }
 
-  /* ---- animated stats ---- */
-  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin:-28px 0 0; position:relative; z-index:2; }
-  .stat { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px 16px; text-align:center; box-shadow:0 6px 24px rgba(11,31,58,.08); }
-  .stat b { display:block; font-size:34px; line-height:1.1; color:var(--navy); font-variant-numeric:tabular-nums; }
-  .stat span { font-size:13.5px; color:var(--muted); }
-  .stat b .accent { color:var(--teal); }
+  main { padding:40px 0 64px; }
+  section { margin-bottom:40px; }
+  h2 { font-size:24px; margin:0 0 10px; letter-spacing:-.3px; }
+  h3 { font-size:19px; margin:28px 0 10px; }
+  p.lede { font-size:16.5px; color:var(--muted); margin:0 0 20px; max-width:740px; }
 
-  main { padding:56px 0 64px; }
-  section { margin-bottom:56px; }
-  h2 { font-size:26px; margin:0 0 10px; letter-spacing:-.4px; }
-  p.lede { font-size:17px; color:var(--muted); margin:0 0 22px; max-width:740px; }
+  .upload { background:#fff; border:1px solid var(--line); border-radius:12px; padding:24px; box-shadow:0 6px 24px rgba(11,31,58,.06); }
+  .files { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+  .drop { border:2px dashed #b9c6d4; border-radius:10px; padding:20px 16px; text-align:center; cursor:pointer; transition:border-color .15s ease, background .15s ease; }
+  .drop:hover { border-color:var(--blue); }
+  .drop.drag { border-color:var(--teal); background:#eefaf9; }
+  .drop b { display:block; font-size:15px; margin-bottom:2px; }
+  .drop .req { font-size:12px; font-weight:700; color:var(--red); }
+  .drop .opt { font-size:12px; font-weight:700; color:var(--muted); }
+  .drop p { margin:6px 0 0; font-size:13.5px; color:var(--muted); }
+  .drop .fname { font-size:13.5px; color:var(--green); font-weight:600; margin-top:8px; min-height:20px; word-break:break-all; }
+  .drop input[type=file] { display:none; }
+  .field { margin-top:18px; }
+  .field label { display:block; font-weight:600; font-size:14.5px; margin-bottom:6px; }
+  select { font:inherit; font-size:15px; padding:9px 12px; border:1.5px solid var(--line); border-radius:8px; background:#fff; min-width:220px; }
+  .actions { display:flex; gap:12px; flex-wrap:wrap; margin-top:22px; align-items:center; }
+  .btn { display:inline-block; background:var(--blue); color:#fff; font:inherit; font-weight:700; font-size:15.5px; border:0; padding:12px 24px; border-radius:9px; cursor:pointer; }
+  .btn:disabled { background:#9db4d0; cursor:not-allowed; }
+  .btn.ghost { background:#fff; color:var(--blue); border:1.5px solid var(--blue); }
+  .btn.ghost:disabled { color:#9db4d0; border-color:#c9d6e4; }
+  .privacy-line { font-size:14px; color:var(--muted); margin-top:14px; }
+  .privacy-line b { color:var(--green); }
 
-  /* ---- reveal on scroll ---- */
-  .reveal { opacity:0; transform:translateY(18px); transition:opacity .6s ease, transform .6s ease; }
-  .reveal.in { opacity:1; transform:none; }
+  #error { display:none; background:#fdecea; border:1.5px solid #f5c6c0; color:#7a1f1a; border-radius:10px; padding:14px 18px; margin-bottom:24px; font-size:15px; }
+  #results { display:none; }
+  #results h2 { margin-top:8px; }
 
-  /* ---- feature cards ---- */
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; transition:transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
-  .card:hover { transform:translateY(-4px); box-shadow:0 12px 28px rgba(11,31,58,.12); border-color:#c9d6e4; }
-  .card .ic { width:38px; height:38px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:17px; color:#fff; margin-bottom:12px; }
-  .card h3 { margin:0 0 6px; font-size:16.5px; }
-  .card p { margin:0; font-size:14.5px; color:var(--muted); }
-  .checks { display:flex; flex-wrap:wrap; gap:8px 22px; margin:18px 0 0; padding:0; list-style:none; }
-  .checks li { font-size:14.5px; }
-  .checks li::before { content:"\2713  "; color:var(--green); font-weight:700; }
-
-  /* ---- pipeline ---- */
-  .pipe { display:flex; gap:0; align-items:stretch; overflow-x:auto; padding:6px 2px 2px; }
-  .step { flex:1; min-width:150px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; position:relative; }
-  .step + .step { margin-left:26px; }
-  .step + .step::before { content:"\2192"; position:absolute; left:-24px; top:50%; transform:translateY(-50%); color:var(--teal); font-size:20px; font-weight:700; }
-  .step b.num { display:inline-block; background:var(--navy); color:#fff; width:24px; height:24px; line-height:24px; text-align:center; border-radius:50%; font-size:13px; margin-bottom:8px; }
-  .step h3 { margin:0 0 4px; font-size:15px; }
-  .step p { margin:0; font-size:13.5px; color:var(--muted); }
-
-  /* ---- figure tabs ---- */
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px; margin:18px 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; text-align:center; }
+  .card b { display:block; font-size:28px; line-height:1.1; color:var(--navy); font-variant-numeric:tabular-nums; }
+  .card span { font-size:13.5px; color:var(--muted); }
+  table.data { width:100%; border-collapse:collapse; margin:12px 0 8px; font-size:14.5px; background:#fff; }
+  table.data th, table.data td { text-align:left; padding:8px 12px; border:1px solid var(--line); }
+  table.data th { background:#f3f4f6; font-size:13px; text-transform:uppercase; letter-spacing:.4px; color:var(--muted); }
+  .fig { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 16px; overflow-x:auto; }
   .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
   .tab { border:1.5px solid var(--line); background:#fff; color:var(--ink); font:inherit; font-size:14.5px; font-weight:600; padding:9px 18px; border-radius:999px; cursor:pointer; transition:all .15s ease; }
   .tab:hover { border-color:var(--blue); color:var(--blue); }
   .tab.active { background:var(--navy); border-color:var(--navy); color:#fff; }
+  .tab:disabled { opacity:.45; cursor:not-allowed; }
+  .tab:disabled:hover { border-color:var(--line); color:var(--ink); }
   .panel { display:none; }
   .panel.active { display:block; animation:fade .35s ease; }
   @keyframes fade { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
-  figure { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin:0 0 16px; }
-  figure img { width:100%; height:auto; display:block; border-radius:8px; }
-  figcaption { font-size:14px; color:var(--muted); margin-top:12px; }
-  .synth { display:inline-block; font-size:12px; font-weight:700; color:#8a6d00; background:#fff4c2; padding:2px 8px; border-radius:6px; margin-right:6px; vertical-align:middle; }
-  .report-cta { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
-  .report-cta p { margin:0; font-size:15px; max-width:560px; }
-  .btn.blue { background:var(--blue); color:#fff; }
-
-  /* ---- verification table ---- */
-  details.verify { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 20px; }
-  details.verify summary { cursor:pointer; font-weight:700; font-size:16px; list-style:none; display:flex; align-items:center; gap:10px; }
-  details.verify summary::-webkit-details-marker { display:none; }
-  details.verify summary::after { content:"+"; margin-left:auto; font-size:22px; color:var(--blue); font-weight:400; }
-  details.verify[open ] summary::after { content:"\2212"; }
-  .pass-badge { background:#e6f4ea; color:var(--green); font-size:13px; font-weight:700; padding:3px 10px; border-radius:999px; }
-  table.verify { width:100%; border-collapse:collapse; margin-top:14px; font-size:14px; }
-  table.verify th, table.verify td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); }
-  table.verify th { color:var(--muted); font-size:13px; text-transform:uppercase; letter-spacing:.4px; }
-  table.verify td.pass { color:var(--green); font-weight:700; }
-
-  /* ---- install ---- */
-  pre { background:var(--navy); color:#dbe7f3; padding:18px 20px; border-radius:12px; overflow-x:auto; font-size:14.5px; margin:0; position:relative; }
-  pre code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
-  .copy { position:absolute; top:10px; right:10px; background:rgba(255,255,255,.14); color:#fff; border:0; border-radius:6px; padding:5px 10px; font-size:12.5px; cursor:pointer; }
+  .theme-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:4px 0 14px; }
+  .theme-row .tlabel { font-size:14px; font-weight:600; color:var(--muted); margin-right:2px; }
+  .theme-btn { display:inline-flex; align-items:center; gap:7px; border:1.5px solid var(--line); background:#fff; color:var(--ink); font:inherit; font-size:13.5px; font-weight:600; padding:7px 12px; border-radius:999px; cursor:pointer; transition:all .15s ease; }
+  .theme-btn:hover { border-color:var(--blue); color:var(--blue); }
+  .theme-btn.active { background:var(--navy); border-color:var(--navy); color:#fff; }
+  .theme-btn .dots { display:inline-flex; gap:2px; }
+  .theme-btn .dots span { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .group-legend { display:flex; gap:16px; flex-wrap:wrap; align-items:center; border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:0 0 16px; background:#fff; font-size:13.5px; }
+  .group-legend .gl-title { font-weight:700; }
+  .group-legend .gl-item { display:inline-flex; align-items:center; gap:6px; }
+  .group-legend .gl-swatch { width:14px; height:14px; border-radius:3px; display:inline-block; }
+  .km-controls { margin:0 0 14px; }
+  .km-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:14px; }
+  .km-row .tlabel { font-weight:600; color:var(--muted); }
+  .km-arm { display:inline-flex; align-items:center; gap:6px; font-weight:600; cursor:pointer; }
+  .km-arm input, .km-compare input, .km-ci input { accent-color:var(--navy); }
+  .km-arm input:disabled { cursor:not-allowed; }
+  .km-swatch { width:12px; height:12px; border-radius:3px; display:inline-block; }
+  .km-compare, .km-ci { display:inline-flex; align-items:center; gap:6px; font-weight:600; cursor:pointer; }
+  .km-row select { min-width:0; padding:7px 10px; font-size:14px; }
+  .km-row select:disabled { opacity:.5; }
+  .panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; }
+  .bar-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; font-size:14px; }
+  .bar-row .tlabel { font-weight:600; color:var(--muted); }
+  .bar-row select { min-width:0; padding:7px 10px; font-size:14px; }
+  .forest-table td { padding:4px 6px; }
+  .forest-table input { width:100%; box-sizing:border-box; padding:6px 8px; font-size:14px; font:inherit; border:1.5px solid var(--line); border-radius:6px; }
+  .forest-table input:focus { outline:2px solid var(--blue); outline-offset:0; border-color:var(--blue); }
+  .forest-del { border:none; background:none; cursor:pointer; font-size:15px; color:var(--muted); padding:4px 8px; }
+  .forest-del:hover { color:#b91c1c; }
+  .pass { color:var(--green); font-weight:700; }
+  .fail { color:var(--red); font-weight:700; }
+  .verdict { font-size:18px; }
   .note { font-size:14px; color:var(--muted); margin-top:10px; }
   ul.tight { margin:0; padding-left:20px; }
   ul.tight li { margin-bottom:6px; }
   footer { border-top:1px solid var(--line); background:#fff; padding:28px 0 36px; font-size:14px; color:var(--muted); }
   footer p { margin:0 0 6px; }
   @media (max-width:640px){
-    header h1 { font-size:32px; }
-    .stats { grid-template-columns:repeat(2,1fr); }
+    header h1 { font-size:30px; }
     nav a.nlink { display:none; }
   }
 </style>
@@ -122,155 +130,90 @@
 
 <nav>
   <div class="wrap">
-    <a class="brand" href="#top"><code>efficacy-agent</code></a>
-    <a class="nlink" href="#what">What it does</a>
-    <a class="nlink" href="#how">How it works</a>
-    <a class="nlink" href="#sample">Sample report</a>
-    <a class="nlink" href="#install">Install</a>
-    <a class="nlink" href="try.html">Try it</a>
+    <a class="brand" href="landing.html"><code>efficacy-agent</code></a>
+    <a class="nlink" href="landing.html#what">What it does</a>
+    <a class="nlink" href="landing.html#how">How it works</a>
+    <a class="nlink" href="landing.html#sample">Sample report</a>
+    <a class="nlink" href="landing.html#install">Install</a>
+    <a class="nlink active" href="/">Try it</a>
     <span class="spacer"></span>
     <span class="ver">v0.1.1 &middot; MIT</span>
   </div>
 </nav>
 
-<header id="top">
+<header>
   <div class="wrap">
-    <h1><code>efficacy-agent</code></h1>
-    <p class="tagline">AI-generated efficacy graphics straight from ADaM. Kaplan-Meier curves, swimmer plots and waterfall plots &mdash; with a narration that verifies every number it states.</p>
-    <div class="hero-cta">
-      <a class="btn" href="#sample">See the live sample report</a>
-      <a class="btn" href="try.html">Try it with your data</a>
-      <a class="btn ghost" href="https://github.com/girishkankipati2-pixel/efficacy-agent">View on GitHub</a>
-    </div>
+    <h1>Try it with your data</h1>
+    <p>Upload your ADSL and ADTTE files and the tool runs right here, in your browser — Kaplan-Meier, swimmer, waterfall and spider plots, narration and verification. Pick a colour theme; it only re-paints the plots.</p>
+    <p class="privacy">Your files are read in your browser only. Nothing is uploaded to any server.</p>
   </div>
 </header>
-
-<div class="wrap">
-  <div class="stats">
-    <div class="stat"><b><span class="count" data-to="254">0</span></b><span>subjects in the pilot sample</span></div>
-    <div class="stat"><b><span class="count" data-to="152">0</span></b><span>events &middot; <span class="count" data-to="102">0</span> censored</span></div>
-    <div class="stat"><b><span class="count" data-to="3">0</span></b><span>treatment arms compared</span></div>
-    <div class="stat"><b><span class="count" data-to="28">0</span><span class="accent">/28</span></b><span>verification checks passed</span></div>
-  </div>
-</div>
 
 <main>
   <div class="wrap">
 
-    <section id="what" class="reveal">
-      <h2>What it does</h2>
-      <p class="lede">Point it at a study folder with ADSL and ADTTE. It renders the graphics a reviewer actually looks at, reads them back in plain language, and checks each narrated number against the datasets with independent code before writing the report.</p>
-      <div class="cards">
-        <div class="card"><div class="ic" style="background:#1f6feb;">KM</div><h3>Kaplan-Meier</h3><p>Time-to-event curves by arm, with at-risk counts and medians.</p></div>
-        <div class="card"><div class="ic" style="background:#0ea5a4;">SW</div><h3>Swimmer plot</h3><p>One row per subject: time on study, event or censoring, by arm.</p></div>
-        <div class="card"><div class="ic" style="background:#7c3aed;">WF</div><h3>Waterfall</h3><p>Percent change from baseline when ADRS response data are present.</p></div>
-        <div class="card"><div class="ic" style="background:#137333;">&#10003;</div><h3>Verified narration</h3><p>A deterministic read-out of what the curves show &mdash; and what looks wrong.</p></div>
-      </div>
-      <ul class="checks">
-        <li>Every narrated number recomputed and checked (28/28 on the CDISC pilot)</li>
-        <li>Never computes a p-value, hazard ratio or confidence interval</li>
-        <li>Runs locally &mdash; your data never leaves your machine</li>
-      </ul>
-    </section>
-
-    <section id="how" class="reveal">
-      <h2>How it works</h2>
-      <p class="lede">Five steps, no model touching your data. The AI only narrates what the code already computed &mdash; and every number in the narration is rechecked before the report is written.</p>
-      <div class="pipe">
-        <div class="step"><b class="num">1</b><h3>Read ADaM</h3><p>ADSL + ADTTE from the study folder; ADRS optional.</p></div>
-        <div class="step"><b class="num">2</b><h3>Fix direction</h3><p>Decides what "better" means from the endpoint &mdash; longer is better for PFS, sooner means the event for others.</p></div>
-        <div class="step"><b class="num">3</b><h3>Render figures</h3><p>Kaplan-Meier, swimmer, and waterfall when response data exist.</p></div>
-        <div class="step"><b class="num">4</b><h3>Narrate</h3><p>Plain-language read-out of the curves, including flags like early censoring.</p></div>
-        <div class="step"><b class="num">5</b><h3>Verify 28/28</h3><p>Independent code recomputes every narrated number. A mismatch stops the report.</p></div>
-      </div>
-    </section>
-
-    <section id="sample" class="reveal">
-      <h2>Live sample report</h2>
-      <p class="lede">The real output on the CDISC pilot study (CDISCPILOT01) &mdash; 254 subjects, time to first dermatologic event. The pilot is not oncology, and it has no ADRS, so the waterfall below is a synthetic demonstration, not pilot data.</p>
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-panel="p-km" role="tab">Kaplan-Meier</button>
-        <button class="tab" data-panel="p-sw" role="tab">Swimmer plot</button>
-        <button class="tab" data-panel="p-wf" role="tab">Waterfall</button>
-      </div>
-      <div class="panel active" id="p-km">
-        <figure>
-          <img src="figure1-km-curve.png" alt="Kaplan-Meier curve: time to first dermatologic event by arm, medians 33 days (low dose), 36 days (high dose), not reached (placebo)">
-          <figcaption><strong>Figure 1 &mdash; Kaplan-Meier.</strong> Medians 33 days (Xanomeline Low Dose) and 36 days (High Dose); placebo median not reached. The report flags 16 subjects censored in the first 14 days.</figcaption>
-        </figure>
-      </div>
-      <div class="panel" id="p-sw">
-        <figure>
-          <img src="figure2-swimmer-plot.png" alt="Swimmer plot: one row per subject showing time on study, event or censoring, by treatment arm">
-          <figcaption><strong>Figure 2 &mdash; Swimmer plot.</strong> One row per subject, ordered by time on study, coloured by event or censoring.</figcaption>
-        </figure>
-      </div>
-      <div class="panel" id="p-wf">
-        <figure>
-          <img src="figure3-waterfall.png" alt="Waterfall plot: percent change from baseline in target lesion size for 20 simulated subjects, coloured by response">
-          <figcaption><span class="synth">SYNTHETIC DEMO</span><strong>Figure 3 &mdash; Waterfall.</strong> Percent change from baseline in target lesion size, coloured by response (CR / PR / SD / PD). Simulated data &mdash; 20 subjects, single-arm PFS study &mdash; because the CDISC pilot has no ADRS. The tool renders this automatically when a real ADRS is present.</figcaption>
-        </figure>
-      </div>
-      <div class="report-cta">
-        <p><strong>See the full report</strong> &mdash; summary cards, per-arm table, the AI read-out and the 28/28 verification table, exactly as the tool writes it.</p>
-        <a class="btn blue" href="sample-report.html">Open the sample report</a>
+    <section>
+      <div class="upload">
+        <div class="files">
+          <div class="drop" id="drop-adsl">
+            <b>ADSL.xpt</b> <span class="req">required</span>
+            <p>Subject-level data — needed for the treatment arm (TRT01P) when ADTTE has no TRTP.</p>
+            <div class="fname" id="adsl-name"></div>
+            <input type="file" id="file-adsl" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adtte">
+            <b>ADTTE.xpt</b> <span class="req">required</span>
+            <p>Time-to-event data — USUBJID, PARAM, PARAMCD, AVAL, CNSR.</p>
+            <div class="fname" id="adtte-name"></div>
+            <input type="file" id="file-adtte" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adrs">
+            <b>ADRS.xpt</b> <span class="opt">optional</span>
+            <p>Response data — response categories for the waterfall colours, swimmer markers and response summary; also the fallback percent-change source.</p>
+            <div class="fname" id="adrs-name"></div>
+            <input type="file" id="file-adrs" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adtr">
+            <b>ADTR.xpt</b> <span class="opt">optional</span>
+            <p>Tumor results — the preferred source of percent change for the waterfall and spider plots.</p>
+            <div class="fname" id="adtr-name"></div>
+            <input type="file" id="file-adtr" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adae">
+            <b>ADAE.xpt</b> <span class="opt">optional</span>
+            <p>Adverse events — needed for AE incidence on the Bar charts tab.</p>
+            <div class="fname" id="adae-name"></div>
+            <input type="file" id="file-adae" accept=".xpt">
+          </div>
+        </div>
+        <p class="note">You can also drag files onto the boxes above. Files are never sent anywhere — they are parsed in this page with the same rules as the command-line tool.</p>
+        <div class="field" id="param-wrap" style="display:none;">
+          <label for="paramcd">Endpoint (PARAMCD) — your ADTTE has more than one</label>
+          <select id="paramcd"></select>
+        </div>
+        <div class="actions">
+          <button class="btn" id="run" disabled>Run efficacy-agent</button>
+          <button class="btn ghost" id="demo">Try with the CDISC pilot data</button>
+          <button class="btn ghost" id="demo-syn">Try with synthetic data (all plots)</button>
+        </div>
+        <p class="privacy-line"><b>Privacy:</b> your files are read in your browser only. Nothing is uploaded to any server, and nothing you choose is stored or sent anywhere.</p>
       </div>
     </section>
 
-    <section class="reveal">
-      <h2>The check behind the read-out</h2>
-      <p class="lede">Every number the narration states is recomputed from the datasets by independent code. Here is the full table from the pilot run &mdash; all 28 checks.</p>
-      <details class="verify">
-        <summary>Verification table &mdash; 28 checks <span class="pass-badge">ALL PASSED</span></summary>
-        <table class="verify">
-          <tr><th>Claim</th><th>Stated</th><th>Recomputed</th><th>Result</th></tr>
-<tr><td>N subjects</td><td>254</td><td>254</td><td class="pass">PASS</td></tr>
-<tr><td>events</td><td>152</td><td>152</td><td class="pass">PASS</td></tr>
-<tr><td>censored</td><td>102</td><td>102</td><td class="pass">PASS</td></tr>
-<tr><td>median AVAL, events</td><td>27.5</td><td>27.5</td><td class="pass">PASS</td></tr>
-<tr><td>median AVAL, censored</td><td>140.5</td><td>140.5</td><td class="pass">PASS</td></tr>
-<tr><td>early censored &amp;lt;=14d</td><td>16</td><td>16</td><td class="pass">PASS</td></tr>
-<tr><td>earliest censor day</td><td>1.0</td><td>1.0</td><td class="pass">PASS</td></tr>
-<tr><td>early censored, Placebo</td><td>4</td><td>4</td><td class="pass">PASS</td></tr>
-<tr><td>early censored, Xanomeline High Dose</td><td>8</td><td>8</td><td class="pass">PASS</td></tr>
-<tr><td>early censored, Xanomeline Low Dose</td><td>4</td><td>4</td><td class="pass">PASS</td></tr>
-<tr><td>Placebo n</td><td>86</td><td>86</td><td class="pass">PASS</td></tr>
-<tr><td>Placebo events</td><td>29</td><td>29</td><td class="pass">PASS</td></tr>
-<tr><td>Placebo censored</td><td>57</td><td>57</td><td class="pass">PASS</td></tr>
-<tr><td>Placebo KM median</td><td>None</td><td>None</td><td class="pass">PASS</td></tr>
-<tr><td>Placebo at risk day 30</td><td>69</td><td>69</td><td class="pass">PASS</td></tr>
-<tr><td>Placebo final survival</td><td>0.6261</td><td>0.626</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline High Dose n</td><td>84</td><td>84</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline High Dose events</td><td>61</td><td>61</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline High Dose censored</td><td>23</td><td>23</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline High Dose KM median</td><td>36.0</td><td>36.0</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline High Dose at risk day 30</td><td>38</td><td>38</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline High Dose final survival</td><td>0.0919</td><td>0.092</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline Low Dose n</td><td>84</td><td>84</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline Low Dose events</td><td>62</td><td>62</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline Low Dose censored</td><td>22</td><td>22</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline Low Dose KM median</td><td>33.0</td><td>33.0</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline Low Dose at risk day 30</td><td>42</td><td>42</td><td class="pass">PASS</td></tr>
-<tr><td>Xanomeline Low Dose final survival</td><td>0.1258</td><td>0.126</td><td class="pass">PASS</td></tr>
-        </table>
-      </details>
-    </section>
+    <div id="error" role="alert"></div>
+    <section id="results"></section>
 
-    <section id="install" class="reveal">
-      <h2>Install &amp; run</h2>
-      <pre><button class="copy" onclick="navigator.clipboard.writeText(document.getElementById('cmd').innerText); this.textContent='Copied';">Copy</button><code id="cmd">pip install git+https://github.com/girishkankipati2-pixel/efficacy-agent.git
-efficacy-agent --study &lt;study-folder&gt; --out report.html</code></pre>
-      <p class="note">PyPI package (<code>cdisc-efficacy-agent</code>) coming soon. Requires Python 3.9+ and ADSL + ADTTE in XPT format at the study root or in <code>adam/</code>. ADRS is optional &mdash; a waterfall plot appears when a percent-change parameter exists.</p>
-    </section>
-
-    <section class="reveal">
-      <h2>Links</h2>
+    <section>
+      <h2>What you need</h2>
       <ul class="tight">
-        <li><a href="https://github.com/girishkankipati2-pixel/efficacy-agent">GitHub &mdash; efficacy-agent</a> (source, releases, issues)</li>
-        <li><a href="https://github.com/girishkankipati2-pixel/efficacy-agent/releases/tag/v0.1.1">Release v0.1.1</a></li>
-        <li>Companion paper: &ldquo;Let the Machine Read the Curve: AI-Generated Efficacy Graphics in Oncology&rdquo; &mdash; PharmaSUG 2027, Generative AI in Statistical Programming</li>
-        <li>Part of the open-source <code>cdisc-*</code> suite, alongside <a href="https://github.com/girishkankipati2-pixel/trace-agent">Trace Agent</a> (SDTM-to-ADaM traceability) and <a href="https://github.com/girishkankipati2-pixel/p21-triage">p21-triage</a> (Pinnacle 21 findings triage)</li>
+        <li><strong>ADSL.xpt</strong> with USUBJID (and TRT01P if ADTTE has no TRTP).</li>
+        <li><strong>ADTTE.xpt</strong> with USUBJID, PARAM, PARAMCD, AVAL and CNSR — one row per subject per endpoint, CNSR 0 for an event and 1 for censored.</li>
+        <li><strong>ADRS.xpt</strong> (optional) with PARAMCD, PARAM, AVAL and AVALC for the response categories — and AVISIT / VISITNUM for the swimmer markers. Also feeds the response summary on the Bar charts tab, and is the fallback percent-change source when no ADTR is provided.</li>
+        <li><strong>ADTR.xpt</strong> (optional, preferred for the waterfall and spider plots) with USUBJID, PARAM/PARAMCD, AVAL and ADY and/or VISITNUM/AVISIT — the percent-change parameter (PARAMCD containing PCHG, or PARAM containing "percent change") is read from ADTR first; when ADTR has no percent-change parameter, the ADRS percent change is used instead.</li>
+        <li><strong>ADAE.xpt</strong> (optional) with USUBJID and AEDECOD (plus AEBODSYS for the system-organ-class panels) for AE incidence on the Bar charts tab.</li>
+        <li>The same files the command-line tool takes: <code>efficacy-agent --study &lt;folder&gt; --out report.html</code></li>
       </ul>
+      <p class="note">The narration describes; it does not test. No p-value, hazard ratio, or between-arm confidence interval is ever computed — in the browser version or the command-line tool. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm's own survival probability.</p>
     </section>
 
   </div>
@@ -279,38 +222,11 @@ efficacy-agent --study &lt;study-folder&gt; --out report.html</code></pre>
 <footer>
   <div class="wrap">
     <p><strong>efficacy-agent</strong> by Girish Kankipati, Independent, Seattle, WA &middot; MIT License</p>
-    <p>Demonstration data: CDISC SDTM/ADaM Pilot Project (CDISCPILOT01), published by CDISC for training and tool evaluation. The waterfall figure is simulated demonstration data. No sponsor data was used.</p>
+    <p>Demonstration data: CDISC SDTM/ADaM Pilot Project (CDISCPILOT01), published by CDISC for training and tool evaluation. No sponsor data was used.</p>
   </div>
 </footer>
 
-<script>
-// Animated counters
-function animateCount(el){
-  const to = +el.dataset.to, dur = 1100, t0 = performance.now();
-  function tick(t){
-    const p = Math.min((t - t0) / dur, 1), e = 1 - Math.pow(1 - p, 3);
-    el.textContent = Math.round(to * e);
-    if (p < 1) requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-}
-document.querySelectorAll('.count').forEach(animateCount);
-
-// Figure tabs
-document.querySelectorAll('.tab').forEach(function(btn){
-  btn.addEventListener('click', function(){
-    document.querySelectorAll('.tab').forEach(function(b){ b.classList.remove('active'); });
-    document.querySelectorAll('.panel').forEach(function(p){ p.classList.remove('active'); });
-    btn.classList.add('active');
-    document.getElementById(btn.dataset.panel).classList.add('active');
-  });
-});
-
-// Reveal on scroll
-const io = new IntersectionObserver(function(entries){
-  entries.forEach(function(e){ if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
-}, { threshold: 0.12 });
-document.querySelectorAll('.reveal').forEach(function(el){ io.observe(el); });
-</script>
+<script src="xpt.js"></script>
+<script src="try.js"></script>
 </body>
 </html>
