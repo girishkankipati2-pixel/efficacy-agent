@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try it — efficacy-agent</title>
+<meta name="description" content="Upload your own ADSL and ADTTE files and run efficacy-agent entirely in your browser. Nothing is uploaded to any server.">
+<style>
+  :root {
+    --navy:#0b1f3a; --navy2:#12294d; --blue:#1f6feb; --teal:#0ea5a4; --ink:#1c2733;
+    --muted:#5b6b7a; --line:#e3e8ee; --bg:#f6f8fb; --card:#ffffff; --green:#137333; --red:#dc2626;
+    --grad:linear-gradient(135deg,#0b1f3a 0%,#123a6d 55%,#0e5a6d 100%);
+  }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); line-height:1.6; }
+  a { color:var(--blue); }
+  .wrap { max-width:960px; margin:0 auto; padding:0 20px; }
+
+  nav { position:sticky; top:0; z-index:20; background:rgba(11,31,58,.92); backdrop-filter:blur(8px); border-bottom:1px solid rgba(255,255,255,.12); }
+  nav .wrap { display:flex; align-items:center; gap:22px; height:52px; }
+  nav .brand { color:#fff; font-weight:700; text-decoration:none; font-size:16px; }
+  nav .brand code { background:rgba(255,255,255,.14); padding:2px 8px; border-radius:6px; font-size:14px; }
+  nav a.nlink { color:#c7d3e0; text-decoration:none; font-size:14px; }
+  nav a.nlink:hover { color:#fff; }
+  nav a.nlink.active { color:#fff; font-weight:600; }
+  nav .spacer { flex:1; }
+  nav .ver { color:#9fe8c9; font-size:13px; font-weight:600; }
+
+  header { background:var(--grad); color:#fff; padding:56px 0 48px; position:relative; overflow:hidden; }
+  header::after { content:""; position:absolute; right:-120px; top:-120px; width:420px; height:420px; border-radius:50%; background:radial-gradient(circle,rgba(14,165,164,.35),transparent 65%); }
+  header h1 { margin:0 0 8px; font-size:38px; line-height:1.15; letter-spacing:-.5px; position:relative; z-index:1; }
+  header p { margin:0; font-size:18px; color:#cfe0f2; max-width:660px; position:relative; z-index:1; }
+  header p.privacy { margin-top:16px; font-size:14.5px; color:#9fe8c9; }
+
+  main { padding:40px 0 64px; }
+  section { margin-bottom:40px; }
+  h2 { font-size:24px; margin:0 0 10px; letter-spacing:-.3px; }
+  h3 { font-size:19px; margin:28px 0 10px; }
+  p.lede { font-size:16.5px; color:var(--muted); margin:0 0 20px; max-width:740px; }
+
+  .upload { background:#fff; border:1px solid var(--line); border-radius:12px; padding:24px; box-shadow:0 6px 24px rgba(11,31,58,.06); }
+  .files { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+  .drop { border:2px dashed #b9c6d4; border-radius:10px; padding:20px 16px; text-align:center; cursor:pointer; transition:border-color .15s ease, background .15s ease; }
+  .drop:hover { border-color:var(--blue); }
+  .drop.drag { border-color:var(--teal); background:#eefaf9; }
+  .drop b { display:block; font-size:15px; margin-bottom:2px; }
+  .drop .req { font-size:12px; font-weight:700; color:var(--red); }
+  .drop .opt { font-size:12px; font-weight:700; color:var(--muted); }
+  .drop p { margin:6px 0 0; font-size:13.5px; color:var(--muted); }
+  .drop .fname { font-size:13.5px; color:var(--green); font-weight:600; margin-top:8px; min-height:20px; word-break:break-all; }
+  .drop input[type=file] { display:none; }
+  .field { margin-top:18px; }
+  .field label { display:block; font-weight:600; font-size:14.5px; margin-bottom:6px; }
+  select { font:inherit; font-size:15px; padding:9px 12px; border:1.5px solid var(--line); border-radius:8px; background:#fff; min-width:220px; }
+  .actions { display:flex; gap:12px; flex-wrap:wrap; margin-top:22px; align-items:center; }
+  .btn { display:inline-block; background:var(--blue); color:#fff; font:inherit; font-weight:700; font-size:15.5px; border:0; padding:12px 24px; border-radius:9px; cursor:pointer; }
+  .btn:disabled { background:#9db4d0; cursor:not-allowed; }
+  .btn.ghost { background:#fff; color:var(--blue); border:1.5px solid var(--blue); }
+  .btn.ghost:disabled { color:#9db4d0; border-color:#c9d6e4; }
+  .privacy-line { font-size:14px; color:var(--muted); margin-top:14px; }
+  .privacy-line b { color:var(--green); }
+
+  #error { display:none; background:#fdecea; border:1.5px solid #f5c6c0; color:#7a1f1a; border-radius:10px; padding:14px 18px; margin-bottom:24px; font-size:15px; }
+  #results { display:none; }
+  #results h2 { margin-top:8px; }
+
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px; margin:18px 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; text-align:center; }
+  .card b { display:block; font-size:28px; line-height:1.1; color:var(--navy); font-variant-numeric:tabular-nums; }
+  .card span { font-size:13.5px; color:var(--muted); }
+  table.data { width:100%; border-collapse:collapse; margin:12px 0 8px; font-size:14.5px; background:#fff; }
+  table.data th, table.data td { text-align:left; padding:8px 12px; border:1px solid var(--line); }
+  table.data th { background:#f3f4f6; font-size:13px; text-transform:uppercase; letter-spacing:.4px; color:var(--muted); }
+  .fig { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 16px; overflow-x:auto; }
+  .pass { color:var(--green); font-weight:700; }
+  .fail { color:var(--red); font-weight:700; }
+  .verdict { font-size:18px; }
+  .note { font-size:14px; color:var(--muted); margin-top:10px; }
+  ul.tight { margin:0; padding-left:20px; }
+  ul.tight li { margin-bottom:6px; }
+  footer { border-top:1px solid var(--line); background:#fff; padding:28px 0 36px; font-size:14px; color:var(--muted); }
+  footer p { margin:0 0 6px; }
+  @media (max-width:640px){
+    header h1 { font-size:30px; }
+    nav a.nlink { display:none; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="index.html"><code>efficacy-agent</code></a>
+    <a class="nlink" href="index.html#what">What it does</a>
+    <a class="nlink" href="index.html#how">How it works</a>
+    <a class="nlink" href="index.html#sample">Sample report</a>
+    <a class="nlink" href="index.html#install">Install</a>
+    <a class="nlink active" href="try.html">Try it</a>
+    <span class="spacer"></span>
+    <span class="ver">v0.1.1 &middot; MIT</span>
+  </div>
+</nav>
+
+<header>
+  <div class="wrap">
+    <h1>Try it with your data</h1>
+    <p>Upload your ADSL and ADTTE files and the tool runs right here, in your browser — Kaplan-Meier, swimmer plot, waterfall, narration and verification.</p>
+    <p class="privacy">Your files are read in your browser only. Nothing is uploaded to any server.</p>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <section>
+      <div class="upload">
+        <div class="files">
+          <div class="drop" id="drop-adsl">
+            <b>ADSL.xpt</b> <span class="req">required</span>
+            <p>Subject-level data — needed for the treatment arm (TRT01P) when ADTTE has no TRTP.</p>
+            <div class="fname" id="adsl-name"></div>
+            <input type="file" id="file-adsl" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adtte">
+            <b>ADTTE.xpt</b> <span class="req">required</span>
+            <p>Time-to-event data — USUBJID, PARAM, PARAMCD, AVAL, CNSR.</p>
+            <div class="fname" id="adtte-name"></div>
+            <input type="file" id="file-adtte" accept=".xpt">
+          </div>
+          <div class="drop" id="drop-adrs">
+            <b>ADRS.xpt</b> <span class="opt">optional</span>
+            <p>Response data — needed only for the waterfall plot.</p>
+            <div class="fname" id="adrs-name"></div>
+            <input type="file" id="file-adrs" accept=".xpt">
+          </div>
+        </div>
+        <p class="note">You can also drag files onto the boxes above. Files are never sent anywhere — they are parsed in this page with the same rules as the command-line tool.</p>
+        <div class="field" id="param-wrap" style="display:none;">
+          <label for="paramcd">Endpoint (PARAMCD) — your ADTTE has more than one</label>
+          <select id="paramcd"></select>
+        </div>
+        <div class="actions">
+          <button class="btn" id="run" disabled>Run efficacy-agent</button>
+          <button class="btn ghost" id="demo">Try with the CDISC pilot data</button>
+        </div>
+        <p class="privacy-line"><b>Privacy:</b> your files are read in your browser only. Nothing is uploaded to any server, and nothing you choose is stored or sent anywhere.</p>
+      </div>
+    </section>
+
+    <div id="error" role="alert"></div>
+    <section id="results"></section>
+
+    <section>
+      <h2>What you need</h2>
+      <ul class="tight">
+        <li><strong>ADSL.xpt</strong> with USUBJID (and TRT01P if ADTTE has no TRTP).</li>
+        <li><strong>ADTTE.xpt</strong> with USUBJID, PARAM, PARAMCD, AVAL and CNSR — one row per subject per endpoint, CNSR 0 for an event and 1 for censored.</li>
+        <li><strong>ADRS.xpt</strong> (optional) with PARAMCD, PARAM, AVAL and AVALC for the waterfall plot.</li>
+        <li>The same files the command-line tool takes: <code>efficacy-agent --study &lt;folder&gt; --out report.html</code></li>
+      </ul>
+      <p class="note">The narration describes; it does not test. No p-value, hazard ratio, or confidence interval is ever computed — in the browser version or the command-line tool.</p>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>efficacy-agent</strong> by Girish Kankipati, Independent, Seattle, WA &middot; MIT License</p>
+    <p>Demonstration data: CDISC SDTM/ADaM Pilot Project (CDISCPILOT01), published by CDISC for training and tool evaluation. No sponsor data was used.</p>
+  </div>
+</footer>
+
+<script src="xpt.js"></script>
+<script src="try.js"></script>
+</body>
+</html>
