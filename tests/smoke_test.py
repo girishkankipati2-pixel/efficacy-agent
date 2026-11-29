@@ -1,4 +1,4 @@
-"""Smoke test for efficacy-agent v0.1.0.
+"""Smoke test for efficacy-agent v0.1.1.
 
 Run from the repo root with the project venv:
     python tests/smoke_test.py

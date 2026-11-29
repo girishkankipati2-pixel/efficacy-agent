@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cdisc-efficacy-agent"
-version = "0.1.0"
+version = "0.1.1"
 description = "AI-generated efficacy graphics straight from ADaM: Kaplan-Meier, swimmer and waterfall plots plus a verified read-out"
 readme = "README.md"
 requires-python = ">=3.9"

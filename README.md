@@ -107,7 +107,7 @@ says so in the report.
 its median as not reached. Empty or missing `ADTTE` fails with a clear
 message.
 
-## Limitations (v0.1.0)
+## Limitations (v0.1.1)
 
 - The narration is deterministic and template-based: it reports what the
   data shows, it does not interpret clinical meaning, and it never tests.

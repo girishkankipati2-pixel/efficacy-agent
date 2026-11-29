@@ -34,7 +34,7 @@ import statistics
 import sys
 from datetime import date
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 import matplotlib
 
@@ -274,10 +274,12 @@ def render_km(adtte, stats, param_label, study_label):
         f"{a['name']} {a['km_median_days']:.0f} days"
         if a["km_median_days"] is not None else f"{a['name']} not reached"
         for a in stats["arms"])
-    ax.text(0.99, 0.02, f"Medians: {med_txt}.",
-            transform=ax.transAxes, ha="right", va="bottom", fontsize=8.5,
-            style="italic", color="#374151")
-    fig.tight_layout()
+    # Medians note lives below the axes, not inside them: the lower-left
+    # legend carries long labels and the in-axes note ran into its right edge.
+    fig.text(0.5, 0.01, f"Medians: {med_txt}.",
+             ha="center", va="bottom", fontsize=9,
+             style="italic", color="#374151")
+    fig.tight_layout(rect=[0, 0.05, 1, 1])
     return _png_bytes(fig)
 
 
