@@ -73,6 +73,26 @@
   table.data th, table.data td { text-align:left; padding:8px 12px; border:1px solid var(--line); }
   table.data th { background:#f3f4f6; font-size:13px; text-transform:uppercase; letter-spacing:.4px; color:var(--muted); }
   .fig { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 16px; overflow-x:auto; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .tab { border:1.5px solid var(--line); background:#fff; color:var(--ink); font:inherit; font-size:14.5px; font-weight:600; padding:9px 18px; border-radius:999px; cursor:pointer; transition:all .15s ease; }
+  .tab:hover { border-color:var(--blue); color:var(--blue); }
+  .tab.active { background:var(--navy); border-color:var(--navy); color:#fff; }
+  .tab:disabled { opacity:.45; cursor:not-allowed; }
+  .tab:disabled:hover { border-color:var(--line); color:var(--ink); }
+  .panel { display:none; }
+  .panel.active { display:block; animation:fade .35s ease; }
+  @keyframes fade { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  .theme-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:4px 0 14px; }
+  .theme-row .tlabel { font-size:14px; font-weight:600; color:var(--muted); margin-right:2px; }
+  .theme-btn { display:inline-flex; align-items:center; gap:7px; border:1.5px solid var(--line); background:#fff; color:var(--ink); font:inherit; font-size:13.5px; font-weight:600; padding:7px 12px; border-radius:999px; cursor:pointer; transition:all .15s ease; }
+  .theme-btn:hover { border-color:var(--blue); color:var(--blue); }
+  .theme-btn.active { background:var(--navy); border-color:var(--navy); color:#fff; }
+  .theme-btn .dots { display:inline-flex; gap:2px; }
+  .theme-btn .dots span { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .group-legend { display:flex; gap:16px; flex-wrap:wrap; align-items:center; border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:0 0 16px; background:#fff; font-size:13.5px; }
+  .group-legend .gl-title { font-weight:700; }
+  .group-legend .gl-item { display:inline-flex; align-items:center; gap:6px; }
+  .group-legend .gl-swatch { width:14px; height:14px; border-radius:3px; display:inline-block; }
   .pass { color:var(--green); font-weight:700; }
   .fail { color:var(--red); font-weight:700; }
   .verdict { font-size:18px; }
@@ -105,7 +125,7 @@
 <header>
   <div class="wrap">
     <h1>Try it with your data</h1>
-    <p>Upload your ADSL and ADTTE files and the tool runs right here, in your browser — Kaplan-Meier, swimmer plot, waterfall, narration and verification.</p>
+    <p>Upload your ADSL and ADTTE files and the tool runs right here, in your browser — Kaplan-Meier, swimmer, waterfall and spider plots, narration and verification. Pick a colour theme; it only re-paints the plots.</p>
     <p class="privacy">Your files are read in your browser only. Nothing is uploaded to any server.</p>
   </div>
 </header>
@@ -130,7 +150,7 @@
           </div>
           <div class="drop" id="drop-adrs">
             <b>ADRS.xpt</b> <span class="opt">optional</span>
-            <p>Response data — needed only for the waterfall plot.</p>
+            <p>Response data — needed for the waterfall and spider plots.</p>
             <div class="fname" id="adrs-name"></div>
             <input type="file" id="file-adrs" accept=".xpt">
           </div>
@@ -143,6 +163,7 @@
         <div class="actions">
           <button class="btn" id="run" disabled>Run efficacy-agent</button>
           <button class="btn ghost" id="demo">Try with the CDISC pilot data</button>
+          <button class="btn ghost" id="demo-syn">Try with synthetic data (all four plots)</button>
         </div>
         <p class="privacy-line"><b>Privacy:</b> your files are read in your browser only. Nothing is uploaded to any server, and nothing you choose is stored or sent anywhere.</p>
       </div>
@@ -156,7 +177,7 @@
       <ul class="tight">
         <li><strong>ADSL.xpt</strong> with USUBJID (and TRT01P if ADTTE has no TRTP).</li>
         <li><strong>ADTTE.xpt</strong> with USUBJID, PARAM, PARAMCD, AVAL and CNSR — one row per subject per endpoint, CNSR 0 for an event and 1 for censored.</li>
-        <li><strong>ADRS.xpt</strong> (optional) with PARAMCD, PARAM, AVAL and AVALC for the waterfall plot.</li>
+        <li><strong>ADRS.xpt</strong> (optional) with PARAMCD, PARAM, AVAL and AVALC for the waterfall plot — and AVISIT / VISITNUM for the spider plot, one row per subject per visit.</li>
         <li>The same files the command-line tool takes: <code>efficacy-agent --study &lt;folder&gt; --out report.html</code></li>
       </ul>
       <p class="note">The narration describes; it does not test. No p-value, hazard ratio, or confidence interval is ever computed — in the browser version or the command-line tool.</p>
