@@ -72,7 +72,7 @@ def main():
             p.click('#demo')
             wait_for_results(p, 'Time to First Dermatologic Event')
             txt = p.inner_text('#results')
-            check('pilot: 28/28 verification', '28/28' in txt and 'ALL CHECKS PASSED' in txt)
+            check('pilot: 31/31 verification', '31/31' in txt and 'ALL CHECKS PASSED' in txt)
             check('pilot: 254 subjects, 152 events, 102 censored',
                   '254' in txt and '152' in txt and '102' in txt)
             check('pilot: medians 33d / 36d / Not reached',
@@ -118,7 +118,7 @@ def main():
             p.wait_for_timeout(300)
             stroke = p.evaluate("document.querySelector('.panel[data-panel=\"km\"] path[data-kind=\"curve\"][data-arm=\"Xanomeline High Dose\"]').getAttribute('stroke')")
             check('Ocean theme: High Dose curve is #0ea5a4', stroke == '#0ea5a4', str(stroke))
-            check('verification still 28/28 after display changes', '28/28' in p.inner_text('#results'))
+            check('verification still 31/31 after display changes', '31/31' in p.inner_text('#results'))
             # ---- CI math: hand-computed dataset + pilot spot-checks ----
             hand = p.evaluate("""() => {
               const rows = [{AVAL:2,CNSR:0},{AVAL:3,CNSR:0},{AVAL:3,CNSR:1},{AVAL:5,CNSR:0},{AVAL:6,CNSR:1}];
@@ -217,7 +217,7 @@ def main():
             p.evaluate("() => { const s = document.querySelector('#paramcd'); s.value = 'TTDE2'; }")
             p.click('#run')
             p.wait_for_function("document.getElementById('results').style.display === 'block'", timeout=30000)
-            check('two-param: TTDE2 runs', 'TTDE2' in p.inner_text('#results') and '28/28' in p.inner_text('#results'))
+            check('two-param: TTDE2 runs', 'TTDE2' in p.inner_text('#results') and '31/31' in p.inner_text('#results'))
             # ---- single-visit + gap spider fixtures ----
             p.goto(URL)
             load_files(p, FIX + '/single-visit/ADSL.xpt', FIX + '/single-visit/ADTTE.xpt', FIX + '/single-visit/ADRS.xpt')

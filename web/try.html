@@ -58,6 +58,21 @@
   .btn:disabled { background:#9db4d0; cursor:not-allowed; }
   .btn.ghost { background:#fff; color:var(--blue); border:1.5px solid var(--blue); }
   .btn.ghost:disabled { color:#9db4d0; border-color:#c9d6e4; }
+  .btn.sm { padding:8px 16px; font-size:14px; border-radius:8px; }
+  .dl-actions { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 14px; }
+  .dl-row { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 4px; align-items:center; }
+  .dl-code-label { color:#5b6b7a; font-size:13px; margin-left:8px; }
+  @media print {
+    nav, header, footer, #error { display:none !important; }
+    main section { display:none !important; }
+    main section#results { display:block !important; }
+    .tabs, .theme-row, .km-controls, .bar-row, .dl-row, .dl-actions { display:none !important; }
+    .panel { display:block !important; }
+    .fig { break-inside:avoid; page-break-inside:avoid; }
+    table.data { break-inside:avoid; page-break-inside:avoid; }
+    body { background:#fff; }
+    main { padding:0; }
+  }
   .privacy-line { font-size:14px; color:var(--muted); margin-top:14px; }
   .privacy-line b { color:var(--green); }
 
@@ -130,11 +145,11 @@
 
 <nav>
   <div class="wrap">
-    <a class="brand" href="index.html"><code>efficacy-agent</code></a>
-    <a class="nlink" href="index.html#what">What it does</a>
-    <a class="nlink" href="index.html#how">How it works</a>
-    <a class="nlink" href="index.html#sample">Sample report</a>
-    <a class="nlink" href="index.html#install">Install</a>
+    <a class="brand" href="landing.html"><code>efficacy-agent</code></a>
+    <a class="nlink" href="landing.html#what">What it does</a>
+    <a class="nlink" href="landing.html#how">How it works</a>
+    <a class="nlink" href="landing.html#sample">Sample report</a>
+    <a class="nlink" href="landing.html#install">Install</a>
     <a class="nlink active" href="try.html">Try it</a>
     <span class="spacer"></span>
     <span class="ver">v0.1.1 &middot; MIT</span>
@@ -213,7 +228,7 @@
         <li><strong>ADAE.xpt</strong> (optional) with USUBJID and AEDECOD (plus AEBODSYS for the system-organ-class panels) for AE incidence on the Bar charts tab.</li>
         <li>The same files the command-line tool takes: <code>efficacy-agent --study &lt;folder&gt; --out report.html</code></li>
       </ul>
-      <p class="note">The narration describes; it does not test. No p-value, hazard ratio, or between-arm confidence interval is ever computed — in the browser version or the command-line tool. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm's own survival probability.</p>
+      <p class="note">The narration describes the curves; the only statistical test computed is the log-rank test of equal survival curves on the Kaplan-Meier plot (computed from the data in the browser version). No hazard ratio or between-arm confidence interval is ever computed — in the browser version or the command-line tool. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm's own survival probability.</p>
     </section>
 
   </div>

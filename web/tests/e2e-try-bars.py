@@ -133,7 +133,7 @@ def main():
             check('pilot stratified Placebo x Y 100% (86/86)', bar_val(p, 'Placebo', 'Y') == (100.0, 86, 86), str(bar_val(p, 'Placebo', 'Y')))
             check('pilot stratified High Dose x Y 100% (84/84)', bar_val(p, 'Xanomeline High Dose', 'Y') == (100.0, 84, 84), str(bar_val(p, 'Xanomeline High Dose', 'Y')))
             check('verification still ALL CHECKS PASSED (pilot)', 'ALL CHECKS PASSED' in p.inner_text('#results'))
-            check('verification still 28/28 (pilot)', '28/28' in p.inner_text('#results'))
+            check('verification still 31/31 (pilot)', '31/31' in p.inner_text('#results'))
             check('no console/page errors', not errs, '; '.join(errs[:3]))
             b.close()
     finally:

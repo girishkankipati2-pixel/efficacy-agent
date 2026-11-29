@@ -5,7 +5,7 @@ ADTR PCHG values are identical to the ADRS PCHG values (62 rows, -57.4 to
 -39.0, -33.5, -33.4, -30.3, 8.2, 8.7, 9.7, 9.8, 10.7, 13.2, 14.4, 14.5,
 14.8, 15.7]; BOR from ADRS OVR: CR 3 (SYN-018/019/020), PR 17; spider
 visits Week 6/12/18/24/30 (ADY 42/84/126/168/210). CLI checks run
-separately in the shell (14/14 with and without ADTR, 28/28 pilot).
+separately in the shell (14/14 with and without ADTR, 31/31 pilot).
 Run: python3 web/tests/e2e-try-adtr.py (server on :8931).
 """
 import os, re, subprocess, sys, time
@@ -33,7 +33,7 @@ for _, r in adrs[adrs['PARAMCD'] == 'OVR'].iterrows():
     u, c = str(r['USUBJID']), str(r['AVALC'])
     if c in RANK and (u not in BOR or RANK[c] < RANK[BOR[u]]):
         BOR[u] = c
-SPIDER = {(str(r['USUBJID']), str(r['AVISIT'])): float(r['AVAL'])
+SPIDER = {(str(r['USUBJID']), 'Week %d' % int(float(r['ADY']) // 7)): float(r['AVAL'])
           for _, r in pch_adtr.iterrows()}
 # Visit-level response category at each subject's best-change visit
 # (the AVALC the ADRS-sourced waterfall colours by — PR when the best
@@ -147,8 +147,13 @@ def main():
             if pts:
                 check('spider values match ADTR PCHG exactly',
                       all(k in pts and close(pts[k], v) for k, v in SPIDER.items()))
-                check('spider visit labels are Week 6..30',
-                      sorted({k[1] for k in pts}) == ['Week 12', 'Week 18', 'Week 24', 'Week 30', 'Week 6'])
+                # Tick labels are bare numbers under the "Week" axis title
+                # (point tooltips carry the "Week N" form).
+                ticks = p.evaluate(
+                    "() => Array.from(document.querySelectorAll('.panel[data-panel=\"spider\"] text[data-kind=\"week-tick\"]'))"
+                    ".map(t => t.textContent)")
+                check('spider x labels are weeks 0..30',
+                      sorted(int(t) for t in ticks) == [0, 6, 12, 18, 24, 30], str(ticks))
             # ---- same files, no ADTR: fallback to ADRS, same values ----
             p.goto(URL)
             load_files(p, DEMO + '/syn_adsl.xpt', DEMO + '/syn_adtte.xpt',
@@ -206,7 +211,7 @@ def main():
                   'No ADTR or ADRS found: waterfall and spider plots skipped.' in notes)
             check('pilot waterfall tab disabled',
                   p.query_selector('.tab[data-plot="wf"]').is_disabled())
-            check('pilot verification still 28/28', '28/28' in notes)
+            check('pilot verification still 31/31', '31/31' in notes)
             # ---- EffTool resolver, direct ----
             check('EffTool exposes resolvePchgSource',
                   p.evaluate("() => typeof window.EffTool.resolvePchgSource") == 'function')

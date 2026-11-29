@@ -59,6 +59,15 @@
  *      response summary and forest plots still come from ADRS — ADTR
  *      has no response categories. The notes always state which
  *      dataset the percent change came from (ADTR or ADRS).
+ *  14. Downloads (web-only): every plot tab has a "Download PNG"
+ *      button (SVG rasterised on a canvas, 2x, white background —
+ *      the SVGs use inline attributes only, so they rasterise
+ *      standalone once font-family:inherit is replaced with an
+ *      explicit stack), plus "Download report (.html)" (narration,
+ *      per-arm and verification tables, plots embedded as PNG data
+ *      URLs) and "Print / Save as PDF" (window.print with print CSS
+ *      that hides the upload controls and shows every plot tab).
+ *      No library, no server: all of it runs in the browser.
  *
  * KM style presets — grounded in published figures, not invented:
  *   - "Journal": the NEJM/Lancet look — thin 1.5px lines, no gridlines,
@@ -131,7 +140,10 @@
    * size, fonts, legend position and at-risk spacing; the colour theme
    * still picks the palette. 'Classic' is the original rendering,
    * unchanged. See the header comment for the published figures each
-   * preset is grounded in. */
+   * preset is grounded in. 'Survminer' is the survminer::ggsurvplot
+   * look (Kassambara): legend across the top, shaded CI bands on by
+   * default, median drop lines, and an at-risk table that also gives
+   * the cumulative censored count per arm. */
   var KM_PRESETS = {
     'Classic': { lineWidth: 2.2, grid: 'normal', spine: 'full', tickH: 5, tickW: 1.6,
       fontScale: 1, medianLines: true, legend: 'lower-left', labelY: 38, riskGap: 58, rowH: 20, riskPad: 24 },
@@ -140,14 +152,17 @@
     'Minimal': { lineWidth: 1.5, grid: 'faint', spine: 'lb', tickH: 4, tickW: 1.2,
       fontScale: 0.92, medianLines: false, legend: 'lower-left', labelY: 38, riskGap: 58, rowH: 20, riskPad: 24 },
     'Bold': { lineWidth: 3, grid: 'normal', spine: 'full', tickH: 6, tickW: 2.2,
-      fontScale: 1.15, medianLines: true, legend: 'lower-left', labelY: 40, riskGap: 62, rowH: 22, riskPad: 26 }
+      fontScale: 1.15, medianLines: true, legend: 'lower-left', labelY: 40, riskGap: 62, rowH: 22, riskPad: 26 },
+    'Survminer': { lineWidth: 2, grid: 'normal', spine: 'full', tickH: 5, tickW: 1.6,
+      fontScale: 1, medianLines: 'drop', legend: 'top', labelY: 38, riskGap: 58, rowH: 20, riskPad: 24,
+      top: 92, ciDefault: true, riskCensored: true }
   };
-  var KM_PRESET_ORDER = ['Journal', 'Classic', 'Minimal', 'Bold'];
+  var KM_PRESET_ORDER = ['Survminer', 'Journal', 'Classic', 'Minimal', 'Bold'];
   /* KM display state — display only, never touches numbers or narration.
    * Reset on every run (arms differ per dataset); preset and CI survive
    * re-renders and runs, since they are a viewing preference. */
-  var kmPreset = 'Classic';
-  var kmShowCI = false;
+  var kmPreset = 'Survminer';
+  var kmShowCI = true; // Survminer is the default preset and implies the CI band on
   var kmCompare = null; // {a, b} arm names, or null (all arms shown)
   var kmCompareDefault = null; // pre-filled pair for the current dataset
   var kmHidden = {}; // arm name -> true when its checkbox is unchecked
@@ -201,7 +216,9 @@
     if (v === null || v === undefined) return 'None';
     if (typeof v === 'number') {
       if (Number.isNaN(v)) return 'nan';
-      return Number.isInteger(v) ? v + '.0' : String(v);
+      if (Number.isInteger(v)) return v + '.0';
+      var s = String(v);
+      return s.length > 12 ? v.toPrecision(7) : s;
     }
     return String(v);
   }
@@ -448,6 +465,222 @@
     return { t: ptsT, s: ptsS, lo: ptsLo, hi: ptsHi };
   }
 
+  /* ---- log-rank test (the ONE p-value this tool computes) ----
+   * Standard log-rank test of equal survival curves, from the textbook
+   * formula (O minus E and its variance at each event time):
+   *   at event time t, arm i has n_i at risk and d_i events; with
+   *   n = sum n_i and d = sum d_i, e_i = d * n_i / n and
+   *   V_ij = sum_t d (n - d) / (n (n - 1)) * (n_i * [i==j] - n_i n_j / n).
+   * Two visible arms: chi2 = U^2 / V with U = sum (d_1 - e_1), 1 df.
+   * k visible arms: chi2 = U' V^-1 U over the first k-1 arms, k-1 df.
+   * Arms with nobody at risk at any event time contribute nothing and
+   * are dropped (with the df reduced) before the test. Fewer than two
+   * arms left, or no events at all: no test (null).
+   * p comes from the chi-square survival function (regularised upper
+   * incomplete gamma, Numerical Recipes gser/gcf). The value is
+   * cross-checked against an independent Python implementation written
+   * from the same formula (see the test suite) and against a second,
+   * separately written in-page implementation (logrankScratch) in the
+   * verification table. No hazard ratio is computed anywhere. */
+  function gammln(x) {
+    var cof = [76.18009172947146, -86.50532032941677, 24.01409824083091,
+      -1.231739572450155, 0.001208650973866179, -0.000005395239384953];
+    var y = x, tmp = x + 5.5;
+    tmp -= (x + 0.5) * Math.log(tmp);
+    var ser = 1.000000000190015;
+    for (var j = 0; j < 6; j++) ser += cof[j] / ++y;
+    return -tmp + Math.log(2.5066282746310005 * ser / x);
+  }
+  function gammq(a, x) {
+    if (x < 0 || a <= 0) return NaN;
+    if (x === 0) return 1;
+    var gln = gammln(a);
+    if (x < a + 1) {
+      var ap = a, sum = 1 / a, del = sum;
+      for (var n = 1; n <= 1000; n++) {
+        ap++;
+        del *= x / ap;
+        sum += del;
+        if (Math.abs(del) < Math.abs(sum) * 1e-14) break;
+      }
+      return 1 - sum * Math.exp(-x + a * Math.log(x) - gln);
+    }
+    var b = x + 1 - a, c = 1e300, d = 1 / b, h = d;
+    for (var i = 1; i <= 1000; i++) {
+      var an = -i * (i - a);
+      b += 2;
+      d = an * d + b;
+      if (Math.abs(d) < 1e-300) d = 1e-300;
+      c = b + an / c;
+      if (Math.abs(c) < 1e-300) c = 1e-300;
+      d = 1 / d;
+      var del2 = d * c;
+      h *= del2;
+      if (Math.abs(del2 - 1) < 1e-14) break;
+    }
+    return Math.exp(-x + a * Math.log(x) - gln) * h;
+  }
+  function chi2Sf(chi2, df) {
+    if (!(chi2 > 0)) return 1;
+    return gammq(df / 2, chi2 / 2);
+  }
+  function invertMatrix(m) {
+    var n = m.length;
+    var a = m.map(function (row, i) {
+      return row.concat((function () { var e = []; for (var j = 0; j < n; j++) e.push(i === j ? 1 : 0); return e; })());
+    });
+    for (var col = 0; col < n; col++) {
+      var piv = col;
+      for (var r = col + 1; r < n; r++) if (Math.abs(a[r][col]) > Math.abs(a[piv][col])) piv = r;
+      if (Math.abs(a[piv][col]) < 1e-12) return null;
+      var tmp = a[col]; a[col] = a[piv]; a[piv] = tmp;
+      var pv = a[col][col];
+      for (var j = 0; j < 2 * n; j++) a[col][j] /= pv;
+      for (var rr = 0; rr < n; rr++) {
+        if (rr === col) continue;
+        var f = a[rr][col];
+        if (f === 0) continue;
+        for (var jj = 0; jj < 2 * n; jj++) a[rr][jj] -= f * a[col][jj];
+      }
+    }
+    return a.map(function (row) { return row.slice(n); });
+  }
+  function logrankCore(rows, armNames) {
+    /* Shared per-time accumulation; returns {U, V, arms} over the arms
+     * that have anyone at risk at some event time, or null. */
+    var arms = armNames.filter(function (name) {
+      return rows.some(function (r) { return r.ARM === name; });
+    });
+    if (arms.length < 2) return null;
+    var k = arms.length;
+    var times = sortedUniqueNumbers(rows.filter(function (r) { return r.CNSR === 0; }).map(function (r) { return r.AVAL; }));
+    if (!times.length) return null;
+    var U = [], V = [];
+    for (var i = 0; i < k; i++) { U.push(0); V.push([]); for (var j = 0; j < k; j++) V[i].push(0); }
+    times.forEach(function (t) {
+      var n = [], d = [], nTot = 0, dTot = 0;
+      arms.forEach(function (name, i) {
+        var g = rows.filter(function (r) { return r.ARM === name; });
+        n[i] = g.filter(function (r) { return r.AVAL >= t; }).length;
+        d[i] = g.filter(function (r) { return r.AVAL === t && r.CNSR === 0; }).length;
+        nTot += n[i]; dTot += d[i];
+      });
+      if (nTot === 0 || dTot === 0) return;
+      for (var a = 0; a < k; a++) {
+        var e = dTot * n[a] / nTot;
+        U[a] += d[a] - e;
+        for (var b = 0; b < k; b++) {
+          if (nTot > 1) {
+            V[a][b] += dTot * (nTot - dTot) / (nTot * (nTot - 1)) * ((a === b ? n[a] : 0) - n[a] * n[b] / nTot);
+          }
+        }
+      }
+    });
+    /* Drop arms with nobody at risk at any event time: they contribute
+     * nothing (U = 0, zero row/col in V) and would make V singular. */
+    var keep = [];
+    arms.forEach(function (name, i) {
+      var exposed = rows.some(function (r) {
+        return r.ARM === name && times.some(function (t) { return r.AVAL >= t; });
+      });
+      if (exposed) keep.push(i);
+    });
+    if (keep.length < 2) return null;
+    if (keep.length !== k) {
+      var U2 = keep.map(function (i) { return U[i]; });
+      var V2 = keep.map(function (i) { return keep.map(function (j) { return V[i][j]; }); });
+      return { U: U2, V: V2, arms: keep.map(function (i) { return arms[i]; }) };
+    }
+    return { U: U, V: V, arms: arms };
+  }
+  function logrankFromCore(core) {
+    if (!core) return null;
+    var k = core.arms.length;
+    var df = k - 1;
+    var U = core.U.slice(0, df), V = core.V.slice(0, df).map(function (row) { return row.slice(0, df); });
+    var inv = df === 1 ? (Math.abs(V[0][0]) < 1e-12 ? null : [[1 / V[0][0]]]) : invertMatrix(V);
+    if (!inv) return { chi2: 0, df: df, p: 1, arms: core.arms };
+    var chi2 = 0;
+    for (var i = 0; i < df; i++) for (var j = 0; j < df; j++) chi2 += U[i] * inv[i][j] * U[j];
+    if (!(chi2 > 0)) chi2 = 0;
+    return { chi2: chi2, df: df, p: chi2Sf(chi2, df), arms: core.arms };
+  }
+  function logrank(adtte, armNames) {
+    return logrankFromCore(logrankCore(adtte, armNames));
+  }
+  /* Independent re-implementation for the verification table: same
+   * textbook formula, but it builds the full k x k system and solves
+   * it with its own Gaussian elimination instead of sharing code with
+   * logrank(). Mirrors the kmCurve / kmFromScratch pair. */
+  function logrankScratch(adtte, armNames) {
+    var arms = armNames.filter(function (name) {
+      return adtte.some(function (r) { return r.ARM === name; });
+    });
+    if (arms.length < 2) return null;
+    var times = sortedUniqueNumbers(adtte.filter(function (r) { return r.CNSR === 0; }).map(function (r) { return r.AVAL; }));
+    if (!times.length) return null;
+    var k = arms.length;
+    var U = [], V = [];
+    for (var i = 0; i < k; i++) { U.push(0); V.push([]); for (var j = 0; j < k; j++) V[i].push(0); }
+    times.forEach(function (t) {
+      var atRisk = [], events = [];
+      var nTot = 0, dTot = 0;
+      arms.forEach(function (name) {
+        var sub = adtte.filter(function (r) { return r.ARM === name; });
+        var n = 0, d = 0;
+        sub.forEach(function (r) {
+          if (r.AVAL >= t) n++;
+          if (r.AVAL === t && r.CNSR === 0) d++;
+        });
+        atRisk.push(n); events.push(d); nTot += n; dTot += d;
+      });
+      if (nTot <= 1 || dTot === 0) return;
+      var f = dTot * (nTot - dTot) / (nTot * (nTot - 1));
+      for (var a = 0; a < k; a++) {
+        U[a] += events[a] - dTot * atRisk[a] / nTot;
+        for (var b = 0; b < k; b++) {
+          V[a][b] += f * ((a === b ? atRisk[a] : 0) - atRisk[a] * atRisk[b] / nTot);
+        }
+      }
+    });
+    /* Drop unexposed arms, as in logrankCore, so the system is not singular. */
+    var keep = [];
+    arms.forEach(function (name, i) {
+      if (adtte.some(function (r) { return r.ARM === name && times.some(function (t) { return r.AVAL >= t; }); })) keep.push(i);
+    });
+    if (keep.length < 2) return null;
+    var df = keep.length - 1;
+    var Us = keep.slice(0, df).map(function (i) { return U[i]; });
+    var Vs = keep.slice(0, df).map(function (i) { return keep.slice(0, df).map(function (j) { return V[i][j]; }); });
+    /* Gaussian elimination on Vs * x = Us. */
+    var n2 = df, A = Vs.map(function (row, i) { return row.concat([Us[i]]); });
+    for (var c = 0; c < n2; c++) {
+      var p = c;
+      for (var r = c + 1; r < n2; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      if (Math.abs(A[p][c]) < 1e-12) return { chi2: 0, df: df, p: 1 };
+      var tmp = A[c]; A[c] = A[p]; A[p] = tmp;
+      for (var rr = c + 1; rr < n2; rr++) {
+        var fac = A[rr][c] / A[c][c];
+        for (var cc = c; cc <= n2; cc++) A[rr][cc] -= fac * A[c][cc];
+      }
+    }
+    var xs = [];
+    for (var i2 = n2 - 1; i2 >= 0; i2--) {
+      var ssum = A[i2][n2];
+      for (var j2 = i2 + 1; j2 < n2; j2++) ssum -= A[i2][j2] * xs[j2];
+      xs[i2] = ssum / A[i2][i2];
+    }
+    var chi2 = 0;
+    for (var q = 0; q < df; q++) chi2 += Us[q] * xs[q];
+    if (!(chi2 > 0)) chi2 = 0;
+    return { chi2: chi2, df: df, p: chi2Sf(chi2, df), arms: arms };
+  }
+  function formatP(p) {
+    if (p === null || p === undefined || isNaN(p)) return 'p = n/a';
+    if (p < 0.0001) return 'p < 0.0001';
+    return 'p = ' + parseFloat(p.toPrecision(3)).toString();
+  }
+
   function computeStats(adtte) {
     var armNames = sortedUniqueStrings(adtte.map(function (r) { return r.ARM; }));
     var arms = armNames.map(function (name) {
@@ -503,9 +736,19 @@
     return t.resp[cat] || t.placebo;
   }
 
+  /* Spider-plot line colour for a response category — the reference
+   * figure's palette: CR green, PR gold, PD red, SD blue, NE grey.
+   * Spider-only; the waterfall keeps the theme's resp palette (where
+   * PR is blue and SD is gold), so the two plots do not share a
+   * colour key. The spider legend always labels its own colours. */
+  function spiderRespColor(cat) {
+    var m = { CR: '#059669', PR: '#d97706', SD: '#2563eb', PD: '#dc2626', NE: '#6b7280' };
+    return m[cat] || '#6b7280';
+  }
+
   /* ---- narration (port of narrate) ---- */
 
-  function narrate(stats, paramLabel, paramcd, longerBetter, nArms, swimmerDesc) {
+  function narrate(stats, paramLabel, paramcd, longerBetter, nArms, swimmerDesc, logrankRes) {
     var arms = stats.arms;
     var claims = {
       N: stats.N,
@@ -564,7 +807,18 @@
     }
     paras.push(swimmerDesc ||
       'The swimmer plot shows the same pattern at subject level: long bars ending in open circles are censored subjects, short bars ending in black dots are events.');
-    paras.push('What this read-out does not claim: no p-value, no hazard ratio, and no confidence interval were computed. The read-out describes the curves; it does not test them. No causal claim is made about why events were more frequent on any arm.');
+    /* The ONE statistical test this tool computes: the log-rank test of
+     * equal survival curves across all arms, computed from the data.
+     * Mentioned once, as a test of equal curves — never as a measure
+     * of how large any difference is, and never as a hazard ratio. */
+    if (logrankRes) {
+      claims.logrank = { chi2: logrankRes.chi2, df: logrankRes.df, p: logrankRes.p };
+      paras.push('The log-rank test across ' + logrankRes.arms.join(', ') + ' (' + logrankRes.df + ' df) gives ' +
+        formatP(logrankRes.p) + ' — a test of whether the survival curves are equal, not a measure of how large any difference is.');
+      paras.push('What this read-out does not claim: no hazard ratio and no between-arm confidence interval were computed. The only p-value is the log-rank test above, computed from the data. No causal claim is made about why events were more frequent on any arm.');
+    } else {
+      paras.push('What this read-out does not claim: no p-value, no hazard ratio and no between-arm confidence interval were computed. No causal claim is made about why events were more frequent on any arm.');
+    }
     return { paras: paras, claims: claims };
   }
 
@@ -627,6 +881,16 @@
         g.filter(function (r) { return r.AVAL >= AT_RISK_DAY; }).length);
       check(arm + ' final survival', claims.final_survival[arm], kf[1], 0.005);
     });
+    /* Log-rank test: the value quoted in the narration vs an
+     * independent re-implementation (logrankScratch) from the same
+     * data — the chi-square statistic is the independent part; the
+     * p-value is a deterministic function of it. */
+    if (claims.logrank) {
+      var lr2 = logrankScratch(adtte, Object.keys(claims.arms));
+      check('log-rank chi-square', claims.logrank.chi2, lr2.chi2, 1e-6);
+      check('log-rank df', claims.logrank.df, lr2.df);
+      check('log-rank p-value', claims.logrank.p, lr2.p, 1e-4);
+    }
     return out;
   }
 
@@ -851,14 +1115,16 @@
    * medians note all come from the same stats object as the narration. */
   function renderKM(adtte, stats, paramLabel, studyLabel, opts) {
     opts = opts || {};
-    var P = KM_PRESETS[opts.preset] || KM_PRESETS.Classic;
+    var P = KM_PRESETS[opts.preset] || KM_PRESETS[kmPreset] || KM_PRESETS.Classic;
     var visible = opts.visible || stats.arms.map(function (a, i) { return { arm: a, index: i }; });
-    var showCI = !!opts.showCI;
+    /* CI default follows the preset when the caller does not say
+     * otherwise (Survminer shows it, the others hide it). */
+    var showCI = opts.showCI !== undefined ? !!opts.showCI : !!P.ciDefault;
     var fs = function (v) { return (v * P.fontScale).toFixed(1); }; // preset font scale
     var W = 960;
-    var L = 170, R = 30, T = 64; // wide left margin: at-risk arm names sit left of the plot
+    var L = 170, R = 30, T = P.top || 64; // Survminer leaves room above the plot for the top legend
     var atRiskRows = visible.length;
-    var atRiskH = P.riskPad + atRiskRows * P.rowH;
+    var atRiskH = P.riskPad + (atRiskRows + (P.riskCensored ? 1 : 0)) * P.rowH; // +1 row: the "Number at risk (number censored)" header
     var plotW = W - L - R, plotH = 400;
     var H2 = T + plotH + atRiskH + 34 + 30 + (showCI ? 18 : 0);
     var xmax = Math.max(1, Math.max.apply(null, visible.map(function (x) { return x.arm.max_aval; })));
@@ -932,22 +1198,59 @@
         var cx = x(r.AVAL), cy = y(pts.s[idx]);
         s += '<line x1="' + cx.toFixed(1) + '" y1="' + (cy - P.tickH).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + (cy + P.tickH).toFixed(1) + '" stroke="' + color + '" stroke-width="' + P.tickW + '" opacity="0.75"/>';
       });
-      // median marker (Minimal keeps the dot, drops the dashed line)
+      // median marker (Minimal keeps the dot, drops the dashed line;
+      // Survminer draws drop lines: vertical dashed from the 0.5 line
+      // down to the axis, like the reference figure)
       if (arm.km_median_days !== null) {
         var mx = x(arm.km_median_days);
-        if (P.medianLines) {
+        if (P.medianLines === 'drop') {
+          s += '<line x1="' + mx.toFixed(1) + '" y1="' + y(0.5).toFixed(1) + '" x2="' + mx.toFixed(1) + '" y2="' + (T + plotH) + '" stroke="' + color + '" stroke-width="1" stroke-dasharray="2,3" opacity="0.7"/>';
+        } else if (P.medianLines) {
           s += '<line x1="' + mx.toFixed(1) + '" y1="' + T + '" x2="' + mx.toFixed(1) + '" y2="' + (T + plotH) + '" stroke="' + color + '" stroke-width="1" stroke-dasharray="2,3" opacity="0.7"/>';
         }
         s += '<circle cx="' + mx.toFixed(1) + '" cy="' + y(0.5).toFixed(1) + '" r="4.5" fill="' + color + '"/>';
       }
     });
-    // legend: lower-left inside the plot (Classic/Minimal/Bold), or
-    // upper-right in a white box (Journal — the curves start top-left,
-    // so the top-right is empty early and the box keeps text legible)
+    /* Log-rank test of equal survival curves across the VISIBLE arms,
+     * computed from the data (logrank(); never hardcoded). Shown in the
+     * plot area, lower-left like the reference: "Log-rank" then the
+     * p-value. When the legend sits lower-left, the annotation sits
+     * just above it so nothing overlaps. It is part of the SVG, so the
+     * downloaded PNG carries it too. */
+    var lr = opts.logrank || logrank(adtte, visible.map(function (v) { return v.arm.name; }));
+    if (lr) {
+      var legTop = T + plotH - 18 - visible.length * P.rowH;
+      var annY2 = P.legend === 'lower-left' ? legTop - 28 : T + plotH - 24;
+      var annY1 = P.legend === 'lower-left' ? legTop - 46 : T + plotH - 42;
+      s += '<text data-kind="logrank" x="' + (L + 12) + '" y="' + annY1 + '" font-size="' + fs(13) + '" fill="#1c2733">Log-rank</text>';
+      s += '<text data-kind="logrank-p" x="' + (L + 12) + '" y="' + annY2 + '" font-size="' + fs(13) + '" fill="#1c2733">' + esc(formatP(lr.p)) + '</text>';
+    }
+    // legend: lower-left inside the plot (Classic/Minimal/Bold),
+    // upper-right in a white box (Journal), or across the top, centred
+    // above the plot (Survminer — a short line swatch with a "+"
+    // censor tick on it, then the arm name, like ggsurvplot)
     var legendLabel = function (arm) {
       return esc(arm.name) + ' (n=' + arm.n + ', events=' + arm.events + ', censored=' + arm.censored + ')';
     };
-    if (P.legend === 'upper-right') {
+    if (P.legend === 'top') {
+      var topItems = visible.map(function (v) {
+        return { color: armColor(v.arm.name, v.index), label: v.arm.name,
+          w: 22 + 6 + v.arm.name.length * 6.6 * P.fontScale };
+      });
+      var topW = topItems.reduce(function (sum, it) { return sum + it.w; }, 0) + 26 * (topItems.length - 1);
+      var tx = (W - topW) / 2;
+      var ty = T - 20;
+      s += '<g data-kind="legend-top">';
+      topItems.forEach(function (it) {
+        s += '<line x1="' + tx.toFixed(1) + '" y1="' + ty + '" x2="' + (tx + 22).toFixed(1) + '" y2="' + ty + '" stroke="' + it.color + '" stroke-width="' + P.lineWidth + '"/>';
+        var cx = tx + 11;
+        s += '<line x1="' + cx.toFixed(1) + '" y1="' + (ty - 5).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + (ty + 5).toFixed(1) + '" stroke="' + it.color + '" stroke-width="1.6"/>';
+        s += '<line x1="' + (cx - 5).toFixed(1) + '" y1="' + ty + '" x2="' + (cx + 5).toFixed(1) + '" y2="' + ty + '" stroke="' + it.color + '" stroke-width="1.6"/>';
+        s += '<text x="' + (tx + 28).toFixed(1) + '" y="' + (ty + 4).toFixed(1) + '" font-size="' + fs(12.5) + '" fill="#1c2733">' + esc(it.label) + '</text>';
+        tx += it.w + 26;
+      });
+      s += '</g>';
+    } else if (P.legend === 'upper-right') {
       var boxW = 0;
       visible.forEach(function (v) {
         var len = v.arm.name.length + (' (n=' + v.arm.n + ', events=' + v.arm.events + ', censored=' + v.arm.censored + ')').length;
@@ -972,21 +1275,44 @@
         s += '<text x="' + (L + 40) + '" y="' + (yy + 4) + '" font-size="' + fs(12) + '" fill="#1c2733">' + legendLabel(v.arm) + '</text>';
       });
     }
-    // at-risk table under the axes (visible arms only)
+    // at-risk table under the axes (visible arms only). Survminer also
+    // gives the cumulative censored count per arm in parentheses, with
+    // the header on its own centred line (the label is too long for the
+    // left margin). Censored by day d = censored with AVAL <= d.
     var ay = T + plotH + P.riskGap;
-    s += '<text x="' + (L - 8) + '" y="' + ay + '" text-anchor="end" font-size="' + fs(12) + '" font-weight="bold" fill="#1c2733">At risk</text>';
-    AT_RISK_DAYS.forEach(function (d) {
-      s += '<text x="' + x(d) + '" y="' + ay + '" text-anchor="middle" font-size="' + fs(11.5) + '" fill="#5b6b7a">' + d + '</text>';
-    });
-    visible.forEach(function (v, i) {
-      var arm = v.arm;
-      var yy = ay + P.rowH + i * P.rowH;
-      var color = armColor(arm.name, v.index);
-      s += '<text data-arm="' + esc(arm.name) + '" x="' + (L - 8) + '" y="' + yy + '" text-anchor="end" font-size="' + fs(11.5) + '" fill="' + color + '">' + esc(arm.name) + '</text>';
+    var censAt = function (armName, d) {
+      return adtte.filter(function (r) { return r.ARM === armName && r.CNSR === 1 && r.AVAL <= d; }).length;
+    };
+    if (P.riskCensored) {
+      s += '<text x="' + (L + plotW / 2) + '" y="' + ay + '" text-anchor="middle" font-size="' + fs(13) + '" font-weight="bold" fill="#1c2733">Number at risk (number censored)</text>';
+      ay += P.rowH;
       AT_RISK_DAYS.forEach(function (d) {
-        s += '<text x="' + x(d) + '" y="' + yy + '" text-anchor="middle" font-size="' + fs(11.5) + '" fill="#1c2733">' + arm.at_risk[String(d)] + '</text>';
+        s += '<text x="' + x(d) + '" y="' + ay + '" text-anchor="middle" font-size="' + fs(11.5) + '" fill="#5b6b7a">' + d + '</text>';
       });
-    });
+      visible.forEach(function (v, i) {
+        var arm = v.arm;
+        var yy = ay + P.rowH + i * P.rowH;
+        var color = armColor(arm.name, v.index);
+        s += '<text data-arm="' + esc(arm.name) + '" x="' + (L - 8) + '" y="' + yy + '" text-anchor="end" font-size="' + fs(11.5) + '" fill="' + color + '">' + esc(arm.name) + '</text>';
+        AT_RISK_DAYS.forEach(function (d) {
+          s += '<text data-kind="at-risk" data-arm="' + esc(arm.name) + '" data-day="' + d + '" x="' + x(d) + '" y="' + yy + '" text-anchor="middle" font-size="' + fs(11.5) + '" fill="#1c2733">' + arm.at_risk[String(d)] + ' (' + censAt(arm.name, d) + ')</text>';
+        });
+      });
+    } else {
+      s += '<text x="' + (L - 8) + '" y="' + ay + '" text-anchor="end" font-size="' + fs(12) + '" font-weight="bold" fill="#1c2733">At risk</text>';
+      AT_RISK_DAYS.forEach(function (d) {
+        s += '<text x="' + x(d) + '" y="' + ay + '" text-anchor="middle" font-size="' + fs(11.5) + '" fill="#5b6b7a">' + d + '</text>';
+      });
+      visible.forEach(function (v, i) {
+        var arm = v.arm;
+        var yy = ay + P.rowH + i * P.rowH;
+        var color = armColor(arm.name, v.index);
+        s += '<text data-arm="' + esc(arm.name) + '" x="' + (L - 8) + '" y="' + yy + '" text-anchor="end" font-size="' + fs(11.5) + '" fill="' + color + '">' + esc(arm.name) + '</text>';
+        AT_RISK_DAYS.forEach(function (d) {
+          s += '<text x="' + x(d) + '" y="' + yy + '" text-anchor="middle" font-size="' + fs(11.5) + '" fill="#1c2733">' + arm.at_risk[String(d)] + '</text>';
+        });
+      });
+    }
     // medians note below the axes (mirrors the CLI: below the axes, not inside)
     var medTxt = visible.map(function (v) {
       var a = v.arm;
@@ -1269,17 +1595,37 @@
       var u = String(r.USUBJID);
       if (!bySub[u]) bySub[u] = { usubjid: u, arm: armBySubject[u] || 'Unknown', points: [] };
       var seen = bySub[u].points.some(function (p) { return p.visit === vi; });
-      if (!seen) bySub[u].points.push({ visit: vi, value: r.AVAL });
+      if (!seen) bySub[u].points.push({ visit: vi, value: r.AVAL,
+        /* Week on the x-axis when ADY is present (ADY / 7); the visit
+         * index is the fallback when there is no ADY column. */
+        week: hasAdy ? r.ADY / 7 : vi });
     });
     var subjects = Object.keys(bySub).map(function (u) { return bySub[u]; });
     subjects.forEach(function (s) { s.points.sort(function (a, b) { return a.visit - b.visit; }); });
     subjects.sort(function (a, b) { return a.usubjid < b.usubjid ? -1 : 1; });
     var singleVisit = subjects.every(function (s) { return s.points.length <= 1; });
+    var weekMax = 0;
+    subjects.forEach(function (s) {
+      s.points.forEach(function (p) { if (p.week > weekMax) weekMax = p.week; });
+    });
     return { code: code, visits: visits, subjects: subjects,
-             nSubjects: subjects.length, nObs: rows.length, singleVisit: singleVisit };
+             nSubjects: subjects.length, nObs: rows.length, singleVisit: singleVisit,
+             hasAdy: hasAdy, weekMax: weekMax };
   }
 
-  function renderSpider(pchg, adtte, stats, paramLabel) {
+  /* Spider plot, restyled to the reference ("Tumor Response by Week"):
+   * weeks on the x-axis (ADY / 7 when ADY is present, visit index as
+   * the fallback), one line per subject coloured by BEST OVERALL
+   * RESPONSE (CR green, PR gold, SD blue, PD red, NE grey — the
+   * reference figure's palette, not the waterfall's), and an end
+   * symbol at each line's last point from the subject's LAST response
+   * assessment: -> treatment ongoing (last CR/PR/SD), † growth in
+   * target lesions (last PD and the last change is at least +20%,
+   * the RECIST target-growth threshold), ‡ growth in non-target
+   * lesions (last PD without target growth). Without response data
+   * (no ADRS) the lines fall back to arm colours and no symbols are
+   * drawn. Legend sits top-right in a white box, like the reference. */
+  function renderSpider(pchg, adtte, stats, paramLabel, borMap) {
     var armBySub = {};
     adtte.forEach(function (r) { armBySub[String(r.USUBJID)] = r.ARM; });
     var series = pchg ? buildSpiderSeries(pchg.rows, pchg.code, armBySub) : null;
@@ -1290,9 +1636,6 @@
     stats.arms.forEach(function (a, i) { armIndex[a.name] = i; });
     var W = 960, H = 520;
     var L = 70, R = 30, T = 64, B = 64;
-    var nVisits = series.visits.length;
-    var legH = 20 * stats.arms.length;
-    var totalH = H + legH + 14; // legend sits below the x-axis, never over the lines
     var plotW = W - L - R, plotH = H - T - B;
     var vals = [];
     series.subjects.forEach(function (s) { s.points.forEach(function (p) { vals.push(p.value); }); });
@@ -1300,14 +1643,31 @@
     var span = maxV - minV || 1;
     var pad = Math.max(5, span * 0.06);
     var ymin = Math.min(0, minV) - pad, ymax = Math.max(0, maxV) + pad;
-    var x = function (vi) {
-      return nVisits > 1 ? L + (vi / (nVisits - 1)) * plotW : L + plotW / 2;
-    };
+    /* X is the week (ADY / 7) when ADY exists, else the visit index. */
+    var weekMax = series.weekMax || 1;
+    var x = function (p) { return L + (p.week / weekMax) * plotW; };
     var y = function (v) { return T + (1 - (v - ymin) / (ymax - ymin)) * plotH; };
-    var s = svgOpen(W, totalH);
-    s += '<text x="' + (W / 2) + '" y="26" text-anchor="middle" font-size="16" font-weight="bold" fill="#1c2733">Spider Plot: ' +
-      esc(paramLabel) + ' (' + esc(series.code) + ', n=' + series.nSubjects + ' subjects, ' + series.nObs + ' observations)</text>';
-    s += '<text x="' + (W / 2) + '" y="46" text-anchor="middle" font-size="12.5" fill="#5b6b7a">Percent change from baseline over visits, one line per subject, coloured by arm</text>';
+    /* Week ticks: the coarsest step from a short list that keeps the
+     * tick count at seven or fewer (6-week steps on the synthetic
+     * fixture: 0, 6, 12, 18, 24, 30). */
+    var weekTicks = [];
+    if (series.hasAdy) {
+      var step = 24;
+      [2, 4, 6, 8, 12, 24].forEach(function (s) {
+        if (step === 24 && Math.ceil(weekMax / s) <= 7) step = s;
+      });
+      for (var w = 0; w <= weekMax + 1e-9; w += step) weekTicks.push(w);
+      if (weekTicks[weekTicks.length - 1] < weekMax - 1e-9) weekTicks.push(Math.ceil(weekMax));
+    }
+    var s = svgOpen(W, H);
+    var title = series.hasAdy
+      ? 'Tumor Response by Week'
+      : 'Spider Plot: ' + esc(paramLabel) + ' (' + esc(series.code) + ', n=' + series.nSubjects + ' subjects, ' + series.nObs + ' observations)';
+    s += '<text x="' + (W / 2) + '" y="26" text-anchor="middle" font-size="16" font-weight="bold" fill="#1c2733">' + title + '</text>';
+    s += '<text x="' + (W / 2) + '" y="46" text-anchor="middle" font-size="12.5" fill="#5b6b7a">' +
+      (borMap
+        ? 'Percent change from baseline by week, one line per subject, coloured by best overall response'
+        : 'Percent change from baseline over visits, one line per subject, coloured by arm') + '</text>';
     axisTicks(ymin, ymax, 6).forEach(function (v) {
       s += '<line x1="' + L + '" y1="' + y(v) + '" x2="' + (W - R) + '" y2="' + y(v) + '" stroke="#e3e8ee" stroke-width="1"/>';
       s += '<text x="' + (L - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="11.5" fill="#5b6b7a">' + v + '</text>';
@@ -1315,21 +1675,46 @@
     s += '<line x1="' + L + '" y1="' + y(0) + '" x2="' + (W - R) + '" y2="' + y(0) + '" stroke="#374151" stroke-width="1"/>';
     if (-30 >= ymin && -30 <= ymax) {
       s += '<line x1="' + L + '" y1="' + y(-30) + '" x2="' + (W - R) + '" y2="' + y(-30) + '" stroke="' + respColor('CR') + '" stroke-width="1.2" stroke-dasharray="6,4"/>';
-      s += '<text x="' + (W - R - 4) + '" y="' + (y(-30) - 6) + '" text-anchor="end" font-size="11.5" fill="' + respColor('CR') + '">-30% (partial response threshold)</text>';
+      s += '<text x="' + (L + 4) + '" y="' + (y(-30) - 6) + '" font-size="11.5" fill="' + respColor('CR') + '">-30% (partial response threshold)</text>';
     }
     if (20 >= ymin && 20 <= ymax) {
       s += '<line x1="' + L + '" y1="' + y(20) + '" x2="' + (W - R) + '" y2="' + y(20) + '" stroke="' + respColor('PD') + '" stroke-width="1.2" stroke-dasharray="6,4"/>';
-      s += '<text x="' + (W - R - 4) + '" y="' + (y(20) - 6) + '" text-anchor="end" font-size="11.5" fill="' + respColor('PD') + '">+20% (progression threshold)</text>';
+      s += '<text x="' + (L + 4) + '" y="' + (y(20) - 6) + '" font-size="11.5" fill="' + respColor('PD') + '">+20% (progression threshold)</text>';
     }
-    series.visits.forEach(function (v, i) {
-      s += '<line x1="' + x(i) + '" y1="' + T + '" x2="' + x(i) + '" y2="' + (T + plotH) + '" stroke="#e3e8ee" stroke-width="1"/>';
-      s += '<text x="' + x(i) + '" y="' + (T + plotH + 20) + '" text-anchor="middle" font-size="11.5" fill="#5b6b7a">' + esc(v.label) + '</text>';
-    });
-    s += '<text x="' + (L + plotW / 2) + '" y="' + (T + plotH + 40) + '" text-anchor="middle" font-size="12.5" fill="#1c2733">Visit</text>';
+    if (series.hasAdy) {
+      weekTicks.forEach(function (wk) {
+        var xx = L + (wk / weekMax) * plotW;
+        s += '<line x1="' + xx + '" y1="' + T + '" x2="' + xx + '" y2="' + (T + plotH) + '" stroke="#e3e8ee" stroke-width="1"/>';
+        s += '<text data-kind="week-tick" x="' + xx + '" y="' + (T + plotH + 20) + '" text-anchor="middle" font-size="11.5" fill="#5b6b7a">' + wk + '</text>';
+      });
+      s += '<text x="' + (L + plotW / 2) + '" y="' + (T + plotH + 40) + '" text-anchor="middle" font-size="12.5" fill="#1c2733">Week</text>';
+    } else {
+      series.visits.forEach(function (v, i) {
+        s += '<line x1="' + x({ week: i }) + '" y1="' + T + '" x2="' + x({ week: i }) + '" y2="' + (T + plotH) + '" stroke="#e3e8ee" stroke-width="1"/>';
+        s += '<text data-kind="visit-tick" x="' + x({ week: i }) + '" y="' + (T + plotH + 20) + '" text-anchor="middle" font-size="11.5" fill="#5b6b7a">' + esc(v.label) + '</text>';
+      });
+      s += '<text x="' + (L + plotW / 2) + '" y="' + (T + plotH + 40) + '" text-anchor="middle" font-size="12.5" fill="#1c2733">Visit</text>';
+    }
     s += '<text x="18" y="' + (T + plotH / 2) + '" text-anchor="middle" font-size="12.5" fill="#1c2733" transform="rotate(-90 18 ' + (T + plotH / 2) + ')">Percent change from baseline (%)</text>';
-    /* One polyline per run of consecutive visits; a lone point stays a point. */
+    /* One polyline per run of consecutive visits; a lone point stays a
+     * point. Lines are coloured by best overall response when ADRS is
+     * present, else by arm. The end symbol at each line's last point
+     * comes from the subject's LAST response assessment (see the
+     * header comment): -> ongoing, † target growth, ‡ non-target
+     * growth. */
+    var usedSymbols = {};
+    var endSymbol = function (sub, lastP) {
+      if (!borMap || !borMap.last || !borMap.last[sub.usubjid]) return null;
+      var lastCat = borMap.last[sub.usubjid].cat;
+      if (lastCat === 'PD') {
+        return lastP.value >= 20 ? { key: 'target', mark: '\u2020' } : { key: 'nontarget', mark: '\u2021' };
+      }
+      if (lastCat === 'CR' || lastCat === 'PR' || lastCat === 'SD') return { key: 'ongoing', mark: '\u2192' };
+      return null;
+    };
     series.subjects.forEach(function (sub) {
-      var color = armColor(sub.arm, armIndex[sub.arm] || 0);
+      var borCat = (borMap && borMap.bor[sub.usubjid] !== undefined) ? BOR_CATS[borMap.bor[sub.usubjid]] : null;
+      var color = borCat ? spiderRespColor(borCat) : armColor(sub.arm, armIndex[sub.arm] || 0);
       var runs = [], run = [];
       sub.points.forEach(function (p) {
         if (run.length && p.visit !== run[run.length - 1].visit + 1) { runs.push(run); run = []; }
@@ -1339,26 +1724,61 @@
       runs.forEach(function (seg) {
         if (seg.length < 2) return;
         var d = seg.map(function (p, j) {
-          return (j === 0 ? 'M ' : 'L ') + x(p.visit).toFixed(1) + ' ' + y(p.value).toFixed(1);
+          return (j === 0 ? 'M ' : 'L ') + x(p).toFixed(1) + ' ' + y(p.value).toFixed(1);
         }).join(' ');
-        s += '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.8" opacity="0.75"/>';
+        s += '<path data-kind="spider-line" data-sub="' + esc(sub.usubjid) + '" data-cat="' + esc(borCat || sub.arm) + '" d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.8" opacity="0.75"/>';
       });
       sub.points.forEach(function (p) {
-        s += '<circle cx="' + x(p.visit).toFixed(1) + '" cy="' + y(p.value).toFixed(1) + '" r="3" fill="' + color + '" stroke="#fff" stroke-width="1"><title>' +
-          esc(sub.usubjid) + ' — ' + esc(series.visits[p.visit].label) + ': ' + p.value + '%</title></circle>';
+        s += '<circle cx="' + x(p).toFixed(1) + '" cy="' + y(p.value).toFixed(1) + '" r="3" fill="' + color + '" stroke="#fff" stroke-width="1"><title>' +
+          esc(sub.usubjid) + ' — ' + (series.hasAdy ? ('Week ' + (Math.round(p.week * 10) / 10)) : esc(series.visits[p.visit].label)) + ': ' + p.value + '%</title></circle>';
       });
+      var lastP = sub.points[sub.points.length - 1];
+      var sym = endSymbol(sub, lastP);
+      if (sym) {
+        usedSymbols[sym.key] = true;
+        s += '<text data-kind="end-symbol" data-symbol="' + sym.key + '" data-sub="' + esc(sub.usubjid) + '" x="' + (x(lastP) + 10).toFixed(1) + '" y="' + (y(lastP.value) + 5).toFixed(1) + '" font-size="14" fill="' + color + '">' + sym.mark + '</text>';
+      }
     });
-    /* Legend below the x-axis (never over the lines). */
-    stats.arms.forEach(function (arm, i) {
-      var n = series.subjects.filter(function (s) { return s.arm === arm.name; }).length;
-      if (!n) return;
-      var yy = T + plotH + 62 + i * 20;
-      var color = armColor(arm.name, i);
-      s += '<line x1="' + L + '" y1="' + yy + '" x2="' + (L + 22) + '" y2="' + yy + '" stroke="' + color + '" stroke-width="2.2"/>';
-      s += '<text x="' + (L + 28) + '" y="' + (yy + 4) + '" font-size="12" fill="#1c2733">' + esc(arm.name) + ' (n=' + n + ')</text>';
+    /* Legend top-right in a white box (reference layout): response
+     * categories present, then the end-symbol key for symbols used. */
+    var legEntries = [];
+    if (borMap) {
+      BOR_CATS.forEach(function (cat) {
+        var n = series.subjects.filter(function (sb) {
+          return borMap.bor[sb.usubjid] !== undefined && BOR_CATS[borMap.bor[sb.usubjid]] === cat;
+        }).length;
+        if (n) legEntries.push({ kind: 'cat', color: spiderRespColor(cat), label: cat + ' (n=' + n + ')' });
+      });
+    } else {
+      stats.arms.forEach(function (arm, i) {
+        var n = series.subjects.filter(function (sb) { return sb.arm === arm.name; }).length;
+        if (n) legEntries.push({ kind: 'cat', color: armColor(arm.name, i), label: arm.name + ' (n=' + n + ')' });
+      });
+    }
+    var symKey = { ongoing: '\u2192 Treatment ongoing', target: '\u2020 Growth in target lesions', nontarget: '\u2021 Growth in non target lesions' };
+    Object.keys(symKey).forEach(function (k) {
+      if (usedSymbols[k]) legEntries.push({ kind: 'sym', label: symKey[k] });
     });
+    if (legEntries.length) {
+      var legW = 250, legH = 16 + legEntries.length * 19;
+      var lx = W - R - legW, ly = T + 8;
+      s += '<g data-kind="legend-top-right"><rect x="' + lx + '" y="' + ly + '" width="' + legW + '" height="' + legH + '" fill="#ffffff" stroke="#d1d5db" stroke-width="1"/>';
+      legEntries.forEach(function (e, i) {
+        var ey = ly + 18 + i * 19;
+        if (e.kind === 'cat') {
+          s += '<line x1="' + (lx + 10) + '" y1="' + ey + '" x2="' + (lx + 32) + '" y2="' + ey + '" stroke="' + e.color + '" stroke-width="2.2"/>';
+          s += '<text x="' + (lx + 38) + '" y="' + (ey + 4) + '" font-size="12" fill="#1c2733">' + esc(e.label) + '</text>';
+        } else {
+          s += '<text x="' + (lx + 10) + '" y="' + (ey + 4) + '" font-size="12" fill="#1c2733">' + esc(e.label) + '</text>';
+        }
+      });
+      s += '</g>';
+    }
+    series.hasSymbols = Object.keys(usedSymbols).length > 0;
     s += '</svg>';
-    var note = 'Spider plot from ' + pchg.source + ' parameter ' + series.code + ' (n=' + series.nSubjects + ' subjects, ' + series.nObs + ' observations). One line per subject; the line breaks where a visit is missing.';
+    var note = 'Spider plot from ' + pchg.source + ' parameter ' + series.code + ' (n=' + series.nSubjects + ' subjects, ' + series.nObs + ' observations). One line per subject, ' +
+      (series.hasAdy ? 'weeks on the x-axis' : 'visits on the x-axis') + '; the line breaks where a visit is missing.' +
+      (borMap ? ' Lines are coloured by best overall response (CR green, PR gold, SD blue, PD red, NE grey).' : ' Lines are coloured by arm.');
     if (series.singleVisit) {
       note += ' Spider plot needs more than one visit per subject — showing single-visit points.';
     }
@@ -1382,13 +1802,14 @@
     if (markers) {
       swimmerDesc = 'The swimmer plot shows the same pattern at subject level, one bar per subject in months, coloured by ' + groupInfo.varLabel.toLowerCase() + ': red triangles mark a complete response start, blue triangles a partial response start, black circles a response episode end, arrows subjects still responding at the last assessment, and black squares durable responders (confirmed response of at least ' + DURABLE_DAYS + ' days). Bars ending in a black dot are events; bars ending in an open circle are censored without an ongoing response.';
     }
-    var narr = narrate(stats, paramLabel, loaded.paramcd, longerBetter, nArms, swimmerDesc);
+    var narr = narrate(stats, paramLabel, loaded.paramcd, longerBetter, nArms, swimmerDesc,
+      logrank(adtte, stats.arms.map(function (a) { return a.name; })));
     var notes = [
       'Treatment arm from ' + armed.source + '.',
       longerBetter
         ? 'Endpoint direction rule: PARAMCD ' + loaded.paramcd + " is treated as 'longer is better'."
         : 'Endpoint direction rule: this PARAMCD is not a progression-type endpoint, so the read-out treats shorter time as the event happening sooner. Confirm the direction for novel endpoints.',
-      'The narration describes; it does not test. No p-value, hazard ratio, or between-arm confidence interval is computed. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm\u2019s own survival probability (Greenwood\u2019s formula, log\u2013log transform).'
+      'The narration describes the curves; the only statistical test computed is the log-rank test of equal survival curves on the Kaplan-Meier plot (computed from the data, shown in the plot and the narration). No hazard ratio or between-arm confidence interval is computed. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm\u2019s own survival probability (Greenwood\u2019s formula, log\u2013log transform).'
     ];
     var kmSvg = renderKM(adtte, stats, paramLabel, studyLabel);
     var swim = renderSwimmer(adtte, stats, paramLabel, studyLabel, groupInfo, markers);
@@ -1421,7 +1842,7 @@
       }
       wf = renderWaterfall(pchg, paramLabel, borMap);
       notes.push(wf.note);
-      sp = renderSpider(pchg, adtte, stats, paramLabel);
+      sp = renderSpider(pchg, adtte, stats, paramLabel, borMap);
       notes.push(sp.note);
     }
     var checks = verify(narr.claims, adtte);
@@ -1431,6 +1852,11 @@
       paramLabel: paramLabel,
       longerBetter: longerBetter,
       studyLabel: studyLabel,
+      /* Treatment-arm variable the analysis used (TRTP in ADTTE,
+       * TRT01P merged from ADSL, or null for a single arm) — the
+       * SAS/R code downloads reproduce the analysis from it. */
+      armVar: armed.source.indexOf('TRTP') === 0 ? 'TRTP'
+        : (armed.source.indexOf('TRT01P') === 0 ? 'TRT01P' : null),
       stats: stats,
       paras: narr.paras,
       checks: checks,
@@ -1500,13 +1926,19 @@
     var picked = pickResponseParam(adrs);
     if (!picked) return null;
     var bor = {};
-    picked.rows.forEach(function (r) {
+    var last = {};
+    picked.rows.forEach(function (r, idx) {
       var c = String(r.AVALC);
       if (!(c in BOR_RANK)) return;
       var u = String(r.USUBJID);
       if (!(u in bor) || BOR_RANK[c] < bor[u]) bor[u] = BOR_RANK[c];
+      /* Last response assessment per subject (by ADY, else VISITNUM,
+       * else file order) — the spider plot's end symbol comes from it:
+       * a last assessment of PD means the line ends in progression. */
+      var key = !isMissing(r.ADY) ? r.ADY : (!isMissing(r.VISITNUM) ? r.VISITNUM : idx);
+      if (!(u in last) || key >= last[u].key) last[u] = { cat: c, key: key };
     });
-    return { code: picked.code, bor: bor };
+    return { code: picked.code, bor: bor, last: last };
   }
 
   /* Best overall response per subject per arm. BOR = best AVALC across
@@ -2268,15 +2700,1418 @@
   /* Figures area: theme swatches, plot tabs, one panel per plot. The SVGs
    * are re-drawn from the raw data on every call, so a theme change
    * re-paints them without touching numbers, narration or verification. */
+  /* ---- Downloads: per-plot PNG, self-contained HTML report, print ----
+   * All plots are inline SVG strings with inline attributes, so a plot
+   * rasterises standalone: the only fix-ups are an explicit font stack
+   * (the page SVG uses font-family:inherit, which has nothing to inherit
+   * outside the page) and explicit pixel width/height from the viewBox.
+   * No library, no server round-trip: SVG -> canvas -> PNG data URL,
+   * downloaded with a plain <a download> click. */
+  function svgStandalone(svg) {
+    var m = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+    var w = m ? Number(m[1]) : 960, h = m ? Number(m[2]) : 600;
+    return { svg: svg.replace('font-family:inherit', 'font-family:Arial, Helvetica, sans-serif')
+      .replace('width="100%"', 'width="' + w + '" height="' + h + '"'),
+      w: w, h: h };
+  }
+  function svgToImage(svg) {
+    return new Promise(function (resolve, reject) {
+      var fixed = svgStandalone(svg);
+      var url = URL.createObjectURL(new Blob([fixed.svg], { type: 'image/svg+xml;charset=utf-8' }));
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve({ img: img, w: fixed.w, h: fixed.h }); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('could not rasterise plot')); };
+      img.src = url;
+    });
+  }
+  function rasterizeSvgs(svgs, scale) {
+    /* Draw one or more SVGs stacked vertically on a white canvas
+     * (the multi-panel AE bar charts) and return a PNG data URL. */
+    scale = scale || 2;
+    return Promise.all(svgs.map(svgToImage)).then(function (parts) {
+      var gap = 16 * scale;
+      var w = Math.max.apply(null, parts.map(function (p) { return p.w * scale; }));
+      var h = parts.reduce(function (sum, p) { return sum + p.h * scale; }, 0) + gap * (parts.length - 1);
+      var cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      var ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      var y = 0;
+      parts.forEach(function (p) {
+        ctx.drawImage(p.img, 0, y, p.w * scale, p.h * scale);
+        y += p.h * scale + gap;
+      });
+      return cv.toDataURL('image/png');
+    });
+  }
+  function downloadDataUrl(dataUrl, filename) {
+    var a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  /* SVGs currently rendered in a plot panel, in display order. */
+  function panelSvgs(key) {
+    var panel = document.querySelector('.panel[data-panel="' + key + '"]');
+    if (!panel) return [];
+    return Array.prototype.map.call(panel.querySelectorAll('svg'), function (el) {
+      return new XMLSerializer().serializeToString(el);
+    });
+  }
+  function dlFilename(key) {
+    if (key === 'km') return 'efficacy-agent-km-plot.png';
+    if (key === 'swim') return 'efficacy-agent-swimmer-plot.png';
+    if (key === 'wf') return 'efficacy-agent-waterfall-plot.png';
+    if (key === 'spider') return 'efficacy-agent-spider-plot.png';
+    if (key === 'bars') return 'efficacy-agent-bar-charts-' + barMode + '.png';
+    if (key === 'forest') return 'efficacy-agent-forest-plot-' + forestMode + '.png';
+    return 'efficacy-agent-plot.png';
+  }
+  /* ---- downloadable SAS / R code that reproduces each plot --------
+   * Every file has the same shape: a header (what it reproduces, and
+   * that it runs untouched once the parameters are set), ONE parameters
+   * section at the top (SAS %LET block / R variables block) holding
+   * everything a user would tweak — each parameter with a one-line
+   * comment — and then the working code in commented blocks
+   * (read data -> derive -> plot -> annotate). The only placeholder is
+   * the ADaM folder path at the top; every other value (endpoint
+   * PARAMCD, arm variable and values, colours, at-risk days) is filled
+   * in from the current analysis. SAS is base SAS + SAS/STAT + ODS
+   * Graphics only; R is survival / survminer / ggplot2 / haven /
+   * dplyr only. SAS cannot be executed in this environment, so the SAS
+   * output is syntax-reviewed, not run; R files are parse-checked
+   * where Rscript is available. */
+
+  function codeToday() {
+    var d = new Date();
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  }
+  function sasQ(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
+  function rQ(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
+  /* Estimates written into generated code, rounded to 4 decimals so the
+   * file reads like hand-written code (0.4, not 0.39999999999999997).
+   * Matches the 4-decimal precision the plot itself carries. */
+  function num4(v) { return Number(v).toFixed(4); }
+  function sasInList(values) {
+    return values.map(function (v) { return sasQ(v); }).join(' ');
+  }
+  function sasHeader(title, res, extra) {
+    var lines = [
+      '/* ============================================================',
+      '   ' + title + ' — generated by efficacy-agent v0.1.1',
+      '   Generated: ' + codeToday(),
+      '   Analysis: ' + res.paramLabel + ' (' + res.paramcd + ')',
+      '   Source data: ' + res.studyLabel
+    ];
+    (extra || []).forEach(function (l) { lines.push('   ' + l); });
+    lines.push('   HOW TO RUN: set the parameters in the PARAMETERS section below,');
+    lines.push('   then submit the whole file. Nothing else needs editing.');
+    lines.push('   ============================================================ */', '');
+    return lines;
+  }
+  function rHeader(title, res, extra) {
+    var lines = [
+      '# ============================================================',
+      '# ' + title + ' — generated by efficacy-agent v0.1.1',
+      '# Generated: ' + codeToday(),
+      '# Analysis: ' + res.paramLabel + ' (' + res.paramcd + ')',
+      '# Source data: ' + res.studyLabel
+    ];
+    (extra || []).forEach(function (l) { lines.push('# ' + l); });
+    lines.push('# HOW TO RUN: set the parameters in the PARAMETERS section below,');
+    lines.push('# then run the whole file. Nothing else needs editing.');
+    lines.push('# ============================================================', '');
+    return lines;
+  }
+
+  /* Kaplan-Meier (SAS): PROC LIFETEST reproduces the curves, the
+   * at-risk table (ATRISK), the 95% CI band (CL) and the log-rank test
+   * (STRATA — the p-value is in the "Test of Equality over Strata"
+   * table); the OUTSURV estimates then feed a PROC SGPLOT version
+   * with the arm colours, the CI band and the p-value annotated, i.e.
+   * the plot as shown in the app. */
+  function buildKmSas(res) {
+    var vis = visibleKmArms(res);
+    var armNames = vis.map(function (v) { return v.arm.name; });
+    var lr = logrank(res.adtte, armNames);
+    var extra = ['Arms shown: ' + armNames.join(', ')];
+    if (lr) {
+      extra.push('Log-rank test across the arms shown: chi-square ' + lr.chi2.toFixed(2) + ', ' +
+        lr.df + ' df, ' + formatP(lr.p) + ' — computed from the data; the code below reproduces it.');
+    }
+    var L = sasHeader('Kaplan-Meier plot (SAS)', res, extra);
+    L.push('/* ---------- PARAMETERS — edit these, nothing else ---------- */');
+    L.push('%LET ADAM    = /path/to/adam;   /* Folder holding the ADaM XPT files (ADSL.xpt, ADTTE.xpt). The only path to set. */');
+    L.push('%LET PARAMCD = ' + res.paramcd + ';   /* Endpoint parameter code in ADTTE. */');
+    if (res.armVar) {
+      L.push('%LET ARMVAR  = ' + res.armVar + ';   /* Treatment-arm variable' +
+        (res.armVar === 'TRT01P' ? ' (merged from ADSL by USUBJID).' : ' (in ADTTE). */'));
+    } else {
+      L.push('%LET ARMVAR  = ;   /* No treatment-arm variable in this analysis (single arm). */');
+    }
+    L.push('%LET TITLE   = Kaplan-Meier: ' + res.paramLabel + ';   /* Plot title. */');
+    L.push('%LET SUBTITLE = ' + res.studyLabel + ';   /* Plot subtitle. */');
+    L.push('%LET XLABEL  = Time to event (days);   /* X-axis label. */');
+    L.push('%LET YLABEL  = Survival probability;   /* Y-axis label. */');
+    vis.forEach(function (v, i) {
+      L.push('%LET COLOR' + (i + 1) + ' = ' + armColor(v.arm.name, v.index) + ';   /* Colour for ' + v.arm.name + ' (#RRGGBB). */');
+    });
+    L.push('%LET OUTFILE = efficacy-agent-km-plot;   /* Output image name (no extension; PNG by default). */');
+    L.push('%LET FIGWIDTH = 960;   /* Output image width in pixels. */');
+    L.push('%LET FIGHEIGHT = 640;   /* Output image height in pixels. */');
+    L.push('%LET ATRISK  = ' + AT_RISK_DAYS[0] + ' to ' + AT_RISK_DAYS[AT_RISK_DAYS.length - 1] + ' by ' +
+      (AT_RISK_DAYS[1] - AT_RISK_DAYS[0]) + ';   /* At-risk time points (days) under the plot. */');
+    L.push('%LET SHOWCI  = ' + (kmShowCI ? 'Y' : 'N') + ';   /* Y = draw the 95% CI band, N = hide it. */');
+    L.push('%LET SHOWP   = Y;   /* Y = annotate the log-rank p-value on the plot, N = leave it off. */');
+    L.push('');
+    L.push('/* --- 1. Read the data --- */');
+    L.push('/* The XPORT engine reads every .xpt file in the folder by member name:');
+    L.push('   ADSL.xpt -> work ADSL, ADTTE.xpt -> work ADTTE. */');
+    L.push('libname adam xport "&ADAM";');
+    L.push('');
+    if (res.armVar === 'TRT01P') {
+      L.push('/* Treatment arm lives in ADSL, so merge it onto ADTTE by subject. */');
+      L.push('proc sort data=adam.adtte(keep=usubjid param paramcd aval cnsr) out=tte; by usubjid; run;');
+      L.push('proc sort data=adam.adsl(keep=usubjid trt01p) out=sl; by usubjid; run;');
+      L.push('data km;');
+      L.push('  merge tte(in=a) sl; by usubjid; if a;');
+      L.push('  arm = trt01p;');
+    } else {
+      L.push('data km;');
+      L.push('  set adam.adtte;');
+      if (res.armVar) L.push('  arm = ' + res.armVar + ';');
+      else L.push('  arm = "All subjects";');
+    }
+    L.push('  where paramcd = "&PARAMCD";');
+    if (armNames.length > 1) L.push('  if arm in (' + sasInList(armNames) + '); /* arms shown in the app */');
+    L.push('  /* AVAL = time to event (days); CNSR = 1 means censored. */');
+    L.push('run;');
+    L.push('');
+    L.push('/* --- 2. Kaplan-Meier + log-rank --- */');
+    L.push('/* STRATA runs the log-rank test across the arms: the p-value is the');
+    L.push('   "Test of Equality over Strata" table. ATRISK prints the number at');
+    L.push('   risk under the curve; CL adds the 95% confidence band. */');
+    L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+    L.push('proc lifetest data=km plots=survival(atrisk=&ATRISK %if &SHOWCI=Y %then cl;)');
+    L.push('              outsurv=surv;');
+    L.push('  time aval*cnsr(1);');
+    if (armNames.length > 1) L.push('  strata arm;');
+    L.push('run;');
+    L.push('');
+    L.push('/* --- 3. Styled curve (the plot as shown in the app) --- */');
+    L.push('/* OUTSURV holds one row per arm and event time: SURVIVAL is the KM');
+    L.push('   estimate, SDF_LCL / SDF_UCL its 95% limits. The attribute map ties');
+    L.push('   each arm value to its colour, so the colours follow the arms');
+    L.push('   whatever order SAS sorts them in. SERIES draws the curves; BAND');
+    L.push('   draws the CI band; REFLINE marks the 0.5 line. */');
+    L.push('data attrmap;');
+    L.push('  length id $8 value $200 linecolor $9 fillcolor $9;');
+    L.push('  id = "arm";');
+    vis.forEach(function (v, i) {
+      L.push('  value = ' + sasQ(v.arm.name) + '; linecolor = "&COLOR' + (i + 1) + '"; fillcolor = "&COLOR' + (i + 1) + '"; output;');
+    });
+    L.push('run;');
+    L.push('proc sgplot data=surv dattrmap=attrmap;');
+    L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+    L.push('  %if &SHOWCI=Y %then %do; band x=aval lower=sdf_lcl upper=sdf_ucl / group=arm attrid=arm transparency=0.7; %end;');
+    L.push('  series x=aval y=survival / group=arm attrid=arm lineattrs=(thickness=2);');
+    L.push('  refline 0.5 / axis=y lineattrs=(pattern=2);');
+    L.push('  xaxis label="&XLABEL" values=(0 to 200 by 30);');
+    L.push('  yaxis label="&YLABEL" values=(0 to 1 by 0.25);');
+    if (lr) {
+      L.push('  %if &SHOWP=Y %then %do;');
+      L.push('  /* Log-rank p-value from the STRATA test above (recomputed here by PROC LIFETEST): */');
+      L.push('  text x=8 y=0.08 text="Log-rank ' + formatP(lr.p) + '" / textattrs=(size=11);');
+      L.push('  %end;');
+    }
+    L.push('run;');
+    L.push('title;');
+    return L.join('\n') + '\n';
+  }
+
+  /* Kaplan-Meier (R): haven + survival + survminer. ggsurvplot draws
+   * the curves, the risk table, the CI band and the log-rank p-value. */
+  function buildKmR(res) {
+    var vis = visibleKmArms(res);
+    var armNames = vis.map(function (v) { return v.arm.name; });
+    var lr = logrank(res.adtte, armNames);
+    var extra = ['Arms shown: ' + armNames.join(', ')];
+    if (lr) {
+      extra.push('Log-rank test across the arms shown: chi-square ' + lr.chi2.toFixed(2) + ', ' +
+        lr.df + ' df, ' + formatP(lr.p) + ' — computed from the data; the code below reproduces it.');
+    }
+    var L = rHeader('Kaplan-Meier plot (R)', res, extra);
+    L.push('# ---------- PARAMETERS — edit these, nothing else ----------');
+    L.push('adam_dir   <- "/path/to/adam"   # Folder holding the ADaM XPT files (ADSL.xpt, ADTTE.xpt). The only path to set.');
+    L.push('paramcd    <- ' + rQ(res.paramcd) + '   # Endpoint parameter code in ADTTE.');
+    if (res.armVar) {
+      L.push('arm_var    <- ' + rQ(res.armVar) + '   # Treatment-arm variable' +
+        (res.armVar === 'TRT01P' ? ' (merged from ADSL by USUBJID).' : ' (in ADTTE).'));
+    } else {
+      L.push('arm_var    <- NULL   # No treatment-arm variable in this analysis (single arm).');
+    }
+    L.push('title      <- ' + rQ('Kaplan-Meier: ' + res.paramLabel) + '   # Plot title.');
+    L.push('subtitle   <- ' + rQ(res.studyLabel) + '   # Plot subtitle.');
+    L.push('xlab       <- "Time to event (days)"   # X-axis label.');
+    L.push('ylab       <- "Survival probability"   # Y-axis label.');
+    L.push('arm_colors <- c(' + vis.map(function (v) {
+      return rQ(v.arm.name) + ' = ' + rQ(armColor(v.arm.name, v.index));
+    }).join(', ') + ')   # One colour per arm, named by arm (#RRGGBB).');
+    L.push('outfile    <- "efficacy-agent-km-plot.png"   # Output image file.');
+    L.push('fig_width  <- 10   # Output image width in inches.');
+    L.push('fig_height <- 6.7   # Output image height in inches.');
+    L.push('atrisk_days <- c(' + AT_RISK_DAYS.join(', ') + ')   # At-risk time points (days) under the plot.');
+    L.push('show_ci    <- ' + (kmShowCI ? 'TRUE' : 'FALSE') + '   # TRUE = draw the 95% CI band, FALSE = hide it.');
+    L.push('show_pval  <- TRUE   # TRUE = annotate the log-rank p-value on the plot, FALSE = leave it off.');
+    L.push('');
+    L.push('library(haven)     # read_xpt: reads the XPT files');
+    L.push('library(dplyr)     # data wrangling');
+    L.push('library(survival)  # Surv, survfit: the Kaplan-Meier fit and the log-rank test');
+    L.push('library(survminer) # ggsurvplot: the curve, risk table, CI band and p-value');
+    L.push('');
+    L.push('# --- 1. Read the data ---');
+    L.push('# read_xpt reads an XPORT file by name; the member name is the dataset name.');
+    L.push('adtte <- read_xpt(file.path(adam_dir, "ADTTE.xpt"))');
+    if (res.armVar === 'TRT01P') {
+      L.push('# Treatment arm lives in ADSL, so join it on by subject.');
+      L.push('adsl  <- read_xpt(file.path(adam_dir, "ADSL.xpt"))');
+      L.push('adtte <- adtte %>% left_join(adsl %>% select(USUBJID, TRT01P), by = "USUBJID")');
+    }
+    L.push('km <- adtte %>%');
+    L.push('  filter(PARAMCD == paramcd) %>%');
+    var chain = armNames.length > 1 ? ' %>%' : '';
+    if (res.armVar) L.push('  mutate(arm = .data[[arm_var]])' + chain);
+    else L.push('  mutate(arm = "All subjects")' + chain);
+    if (armNames.length > 1) {
+      L.push('  filter(arm %in% c(' + armNames.map(rQ).join(', ') + '))   # arms shown in the app');
+    }
+    L.push('  # AVAL = time to event (days); CNSR = 1 means censored.');
+    L.push('# Keep the arms in the order shown in the app, so the palette');
+    L.push('# below lines up with the curves (survfit orders strata by factor level).');
+    L.push('km$arm <- factor(km$arm, levels = c(' + armNames.map(rQ).join(', ') + '))');
+    L.push('');
+    L.push('# --- 2. Kaplan-Meier fit + log-rank ---');
+    L.push('# Surv(AVAL, CNSR == 0) is the time-to-event outcome; survfit by arm');
+    L.push('# fits one curve per arm, and survdiff runs the log-rank test.');
+    L.push('fit <- survfit(Surv(AVAL, CNSR == 0) ~ arm, data = km)');
+    if (lr) L.push('# Log-rank test across the arms shown: chi-square ' + lr.chi2.toFixed(2) + ', ' + lr.df + ' df, ' + formatP(lr.p) + '.');
+    L.push('print(survdiff(Surv(AVAL, CNSR == 0) ~ arm, data = km))');
+    L.push('');
+    L.push('# --- 3. Plot it ---');
+    L.push('# risk.table draws the number at risk under the curve (at the');
+    L.push('# atrisk_days breaks); conf.int draws the 95% CI band; pval adds');
+    L.push('# the log-rank p-value from survdiff; palette colours the arms.');
+    L.push('p <- ggsurvplot(fit, data = km,');
+    L.push('  title = title, subtitle = subtitle,');
+    L.push('  xlab = xlab, ylab = ylab,');
+    L.push('  palette = unname(arm_colors),');
+    L.push('  risk.table = TRUE, risk.table.y.text = FALSE,');
+    L.push('  break.time.by = ' + (AT_RISK_DAYS[1] - AT_RISK_DAYS[0]) + ',');
+    L.push('  conf.int = show_ci, pval = show_pval,');
+    L.push('  surv.median.line = "hv",          # median drop lines');
+    L.push('  legend = "top", legend.title = "",');
+    L.push('  ggtheme = theme_minimal())');
+    L.push('ggsave(outfile, plot = print(p), width = fig_width, height = fig_height, dpi = 150)');
+    return L.join('\n') + '\n';
+  }
+
+  /* Swimmer plot (SAS): one horizontal bar per subject from ADTTE,
+   * response markers from the ADRS response rows. An episode is a run
+   * of CR/PR assessments: it starts at the first CR or PR (triangle),
+   * ends at the next PD (circle), and stays open when the last
+   * assessment is CR/PR (arrow — still responding). An episode of at
+   * least &DURABLE days is durable (square). */
+  function buildSwimSas(res) {
+    var groupVar = res.swimGroupInfo.varName;
+    var groupInAdtte = groupVar === 'ARM' || (res.adtte.length && (groupVar in res.adtte[0]));
+    var borCode = res.bor ? res.bor.code : 'OVR';
+    var groups = res.swimGroups || [];
+    var extra = ['Bars coloured by ' + res.swimGroupInfo.varLabel + ' (' + groupVar + ').'];
+    if (res.bor) extra.push('Response markers from ADRS parameter ' + borCode + ' (best overall response per subject).');
+    var L = sasHeader('Swimmer plot (SAS)', res, extra);
+    L.push('/* ---------- PARAMETERS — edit these, nothing else ---------- */');
+    L.push('%LET ADAM     = /path/to/adam;   /* Folder holding the ADaM XPT files (ADSL.xpt, ADTTE.xpt, ADRS.xpt). The only path to set. */');
+    L.push('%LET PARAMCD  = ' + res.paramcd + ';   /* Endpoint parameter code in ADTTE. */');
+    if (res.armVar) L.push('%LET ARMVAR   = ' + res.armVar + ';   /* Treatment-arm variable (in ADTTE). */');
+    L.push('%LET GROUPVAR = ' + groupVar + ';   /* Variable the bars are coloured by (' + res.swimGroupInfo.varLabel + '). */');
+    L.push('%LET BORCODE  = ' + borCode + ';   /* Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE). */');
+    L.push('%LET TITLE    = Swimmer plot: ' + res.paramLabel + ';   /* Plot title. */');
+    L.push('%LET SUBTITLE = ' + res.studyLabel + ';   /* Plot subtitle. */');
+    L.push('%LET XLABEL   = Months;   /* X-axis label. */');
+    L.push('%LET YLABEL   = Subject;   /* Y-axis label. */');
+    groups.forEach(function (g, i) {
+      L.push('%LET COLOR' + (i + 1) + ' = ' + g.color + ';   /* Colour for ' + g.name + ' (#RRGGBB). */');
+    });
+    L.push('%LET OUTFILE  = efficacy-agent-swimmer-plot;   /* Output image name (no extension; PNG by default). */');
+    L.push('%LET FIGWIDTH = 960;   /* Output image width in pixels. */');
+    L.push('%LET FIGHEIGHT = 640;   /* Output image height in pixels. */');
+    L.push('%LET DURABLE  = ' + DURABLE_DAYS + ';   /* Days of confirmed response that counts as durable. */');
+    L.push('');
+    L.push('/* --- 1. Read the data: one row per subject --- */');
+    L.push('/* AVAL is the time to event in days; months = AVAL / 30.4375 (the');
+    L.push('   average month, as in the app). CNSR = 1 means censored. */');
+    L.push('libname adam xport "&ADAM";');
+    if (groupVar === 'ARM') {
+      L.push('data swim;');
+      L.push('  set adam.adtte;');
+      L.push('  where paramcd = "&PARAMCD";');
+      L.push('  group = ' + (res.armVar || '"All subjects"') + ';');
+    } else if (groupInAdtte) {
+      L.push('data swim;');
+      L.push('  set adam.adtte;');
+      L.push('  where paramcd = "&PARAMCD";');
+      L.push('  group = &GROUPVAR;');
+    } else {
+      L.push('/* The grouping variable lives in ADSL, so merge it on by subject. */');
+      L.push('proc sort data=adam.adtte(keep=usubjid paramcd aval cnsr) out=tte; by usubjid; where paramcd="&PARAMCD"; run;');
+      L.push('proc sort data=adam.adsl(keep=usubjid &GROUPVAR) out=sl; by usubjid; run;');
+      L.push('data swim;');
+      L.push('  merge tte(in=a) sl; by usubjid; if a;');
+      L.push('  group = &GROUPVAR;');
+    }
+    L.push('  months = aval / 30.4375;');
+    L.push('  event = (cnsr = 0); /* 1 = event, 0 = censored */');
+    L.push('  keep usubjid group months event;');
+    L.push('run;');
+    L.push('proc sort data=swim; by descending months; run; /* longest bar at the top */');
+    L.push('');
+    if (res.bor) {
+      L.push('/* --- 2. Response markers, from the ADRS response rows --- */');
+      L.push('/* Response day is ADY (the app falls back to ADT minus TRTSDT when ADY');
+      L.push('   is missing). Episodes are runs of CR/PR: they start at the first CR');
+      L.push('   or PR, end at the next PD, and stay open when the last assessment is');
+      L.push('   CR/PR. SD/NE rows neither start nor end an episode. */');
+      L.push('proc sort data=adam.adrs(keep=usubjid paramcd avalc ady) out=ovr; by usubjid ady;');
+      L.push('  where paramcd = "&BORCODE" and avalc in ("CR" "PR" "SD" "PD" "NE");');
+      L.push('run;');
+      L.push('data markers(keep=usubjid day kind) subj(keep=usubjid ongoing durable);');
+      L.push('  set ovr; by usubjid;');
+      L.push('  retain ep_start ep_last ep_crday ep_open durable;');
+      L.push('  if first.usubjid then do; ep_start=.; ep_last=.; ep_crday=.; ep_open=0; durable=0; end;');
+      L.push('  if avalc in ("CR" "PR") then do;');
+      L.push('    if not ep_open then do;');
+      L.push('      ep_open=1; ep_start=ady; ep_last=ady;');
+      L.push('      if avalc="CR" then ep_crday=ady;');
+      L.push('      kind=avalc; day=ady/30.4375; output markers;');
+      L.push('    end; else do;');
+      L.push('      ep_last=ady;');
+      L.push('      if avalc="CR" and missing(ep_crday) then do; ep_crday=ady; kind="CR"; day=ady/30.4375; output markers; end;');
+      L.push('    end;');
+      L.push('  end; else if avalc="PD" and ep_open then do;');
+      L.push('    kind="END"; day=ady/30.4375; output markers;');
+      L.push('    if ady - ep_start >= &DURABLE then durable=1;');
+      L.push('    ep_open=0;');
+      L.push('  end;');
+      L.push('  if last.usubjid then do;');
+      L.push('    ongoing=ep_open;');
+      L.push('    if ep_open and ep_last - ep_start >= &DURABLE then durable=1;');
+      L.push('    output subj;');
+      L.push('  end;');
+      L.push('run;');
+      L.push('');
+    }
+    L.push('/* --- 3. Plot it --- */');
+    L.push('/* HBAR draws one bar per subject; the SCATTER at the bar end marks the');
+    L.push('   outcome (black dot = event, open circle = censored). */');
+    L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+    L.push('proc sgplot data=swim noborder;');
+    L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+    L.push('  hbar usubjid / response=months group=group name="bars";');
+    L.push('  scatter x=months y=usubjid / group=event markerattrs=(size=9) name="ends";');
+    if (res.bor) {
+      L.push('  /* Response markers: red triangles = CR start, blue triangles = PR start,');
+      L.push('     black circles = response episode end, black squares = durable responders,');
+      L.push('     arrows = still responding at the last assessment. */');
+      L.push('  scatter x=day y=usubjid / group=kind data=markers markerattrs=(size=10) name="marks";');
+      L.push('  scatter x=months y=usubjid / data=subj(where=(durable=1)) markerattrs=(symbol=squarefilled size=10 color=black) name="dur";');
+      L.push('  text x=months y=usubjid text="->" / data=subj(where=(ongoing=1)) position=right textattrs=(size=12 weight=bold);');
+    }
+    L.push('  xaxis label="&XLABEL";');
+    L.push('  yaxis label="&YLABEL" discreteorder=data;');
+    L.push('run;');
+    L.push('title;');
+    return L.join('\n') + '\n';
+  }
+
+  /* Swimmer plot (R): the same episode logic as the app, in plain R. */
+  function buildSwimR(res) {
+    var groupVar = res.swimGroupInfo.varName;
+    var groupInAdtte = groupVar === 'ARM' || (res.adtte.length && (groupVar in res.adtte[0]));
+    var borCode = res.bor ? res.bor.code : 'OVR';
+    var groups = res.swimGroups || [];
+    var extra = ['Bars coloured by ' + res.swimGroupInfo.varLabel + ' (' + groupVar + ').'];
+    if (res.bor) extra.push('Response markers from ADRS parameter ' + borCode + '.');
+    var L = rHeader('Swimmer plot (R)', res, extra);
+    L.push('# ---------- PARAMETERS — edit these, nothing else ----------');
+    L.push('adam_dir   <- "/path/to/adam"   # Folder holding the ADaM XPT files. The only path to set.');
+    L.push('paramcd    <- ' + rQ(res.paramcd) + '   # Endpoint parameter code in ADTTE.');
+    if (res.armVar) L.push('arm_var    <- ' + rQ(res.armVar) + '   # Treatment-arm variable (in ADTTE).');
+    L.push('group_var  <- ' + rQ(groupVar) + '   # Variable the bars are coloured by (' + res.swimGroupInfo.varLabel + ').');
+    L.push('bor_code   <- ' + rQ(borCode) + '   # Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE).');
+    L.push('title      <- ' + rQ('Swimmer plot: ' + res.paramLabel) + '   # Plot title.');
+    L.push('subtitle   <- ' + rQ(res.studyLabel) + '   # Plot subtitle.');
+    L.push('xlab       <- "Months"   # X-axis label.');
+    L.push('ylab       <- "Subject"   # Y-axis label.');
+    L.push('group_colors <- c(' + groups.map(function (g) {
+      return rQ(g.name) + ' = ' + rQ(g.color);
+    }).join(', ') + ')   # One colour per group, named by group (#RRGGBB).');
+    L.push('outfile    <- "efficacy-agent-swimmer-plot.png"   # Output image file.');
+    L.push('fig_width  <- 10   # Output image width in inches.');
+    L.push('fig_height <- 6.7   # Output image height in inches.');
+    L.push('durable_days <- ' + DURABLE_DAYS + '   # Days of confirmed response that counts as durable.');
+    L.push('');
+    L.push('library(haven)   # read_xpt');
+    L.push('library(dplyr)   # data wrangling');
+    L.push('library(ggplot2) # the plot');
+    L.push('');
+    L.push('# --- 1. Read the data: one row per subject ---');
+    L.push('adtte <- read_xpt(file.path(adam_dir, "ADTTE.xpt"))');
+    if (!groupInAdtte) {
+      L.push('# The grouping variable lives in ADSL, so join it on by subject.');
+      L.push('adsl  <- read_xpt(file.path(adam_dir, "ADSL.xpt"))');
+      L.push('adtte <- adtte %>% left_join(adsl %>% select(USUBJID, all_of(group_var)), by = "USUBJID")');
+    }
+    L.push('swim <- adtte %>%');
+    L.push('  filter(PARAMCD == paramcd) %>%');
+    L.push('  mutate(months = AVAL / 30.4375,   # average month, as in the app');
+    L.push('         event  = CNSR == 0,         # TRUE = event, FALSE = censored');
+    L.push('         group  = if (group_var == "ARM") .data[[arm_var]] else .data[[group_var]]) %>%');
+    L.push('  select(USUBJID, group, months, event) %>%');
+    L.push('  arrange(desc(months))   # longest bar at the top');
+    L.push('swim$USUBJID <- factor(swim$USUBJID, levels = rev(swim$USUBJID))');
+    L.push('');
+    if (res.bor) {
+      L.push('# --- 2. Response markers, from the ADRS response rows ---');
+      L.push('# Episodes are runs of CR/PR: they start at the first CR or PR, end at');
+      L.push('# the next PD, and stay open when the last assessment is CR/PR.');
+      L.push('adrs <- read_xpt(file.path(adam_dir, "ADRS.xpt"))');
+      L.push('ovr <- adrs %>%');
+      L.push('  filter(PARAMCD == bor_code, AVALC %in% c("CR", "PR", "SD", "PD", "NE")) %>%');
+      L.push('  arrange(USUBJID, ADY) %>%');
+      L.push('  mutate(day = ADY / 30.4375)   # response day is ADY (the app falls back to ADT minus TRTSDT)');
+      L.push('markers <- data.frame(USUBJID = character(), day = numeric(), kind = character())');
+      L.push('subj <- data.frame(USUBJID = character(), ongoing = logical(), durable = logical())');
+      L.push('for (u in unique(ovr$USUBJID)) {');
+      L.push('  rows <- ovr[ovr$USUBJID == u, ]');
+      L.push('  ep_open <- FALSE; ep_start <- NA; ep_last <- NA; ep_cr <- NA; durable <- FALSE');
+      L.push('  for (i in seq_len(nrow(rows))) {');
+      L.push('    cat <- rows$AVALC[i]; day <- rows$day[i]');
+      L.push('    if (cat %in% c("CR", "PR")) {');
+      L.push('      if (!ep_open) { ep_open <- TRUE; ep_start <- rows$ADY[i]; ep_last <- rows$ADY[i]');
+      L.push('        if (cat == "CR") ep_cr <- rows$ADY[i]');
+      L.push('        markers <- rbind(markers, data.frame(USUBJID = u, day = day, kind = cat))');
+      L.push('      } else { ep_last <- rows$ADY[i]');
+      L.push('        if (cat == "CR" && is.na(ep_cr)) { ep_cr <- rows$ADY[i]');
+      L.push('          markers <- rbind(markers, data.frame(USUBJID = u, day = day, kind = "CR")) }');
+      L.push('      }');
+      L.push('    } else if (cat == "PD" && ep_open) {');
+      L.push('      markers <- rbind(markers, data.frame(USUBJID = u, day = day, kind = "END"))');
+      L.push('      if (rows$ADY[i] - ep_start >= durable_days) durable <- TRUE');
+      L.push('      ep_open <- FALSE');
+      L.push('    }');
+      L.push('  }');
+      L.push('  if (ep_open && ep_last - ep_start >= durable_days) durable <- TRUE');
+      L.push('  subj <- rbind(subj, data.frame(USUBJID = u, ongoing = ep_open, durable = durable))');
+      L.push('}');
+      L.push('marks <- merge(markers, swim, by = "USUBJID")   # markers need the bar position');
+      L.push('');
+    }
+    L.push('# --- 3. Plot it ---');
+    L.push('# The bar colour is the group; the bar-end outcome and the response');
+    L.push('# markers are drawn as separate layers with fixed symbols, so no');
+    L.push('# scale is shared between them.');
+    L.push('p <- ggplot(swim, aes(x = months, y = USUBJID, colour = group)) +');
+    L.push('  geom_segment(aes(x = 0, xend = months, yend = USUBJID), linewidth = 5) +');
+    L.push('  geom_point(data = swim[swim$event, ], aes(x = months), shape = 16, size = 3, colour = "black") +   # filled dot = event');
+    L.push('  geom_point(data = swim[!swim$event, ], aes(x = months), shape = 1, size = 3, colour = "black") +   # open circle = censored');
+    L.push('  scale_colour_manual(values = group_colors) +');
+    if (res.bor) {
+      L.push('  geom_point(data = marks[marks$kind == "CR", ], aes(x = day), shape = 17, size = 3, colour = "#dc2626") +   # red triangle = CR start');
+      L.push('  geom_point(data = marks[marks$kind == "PR", ], aes(x = day), shape = 17, size = 3, colour = "#2563eb") +   # blue triangle = PR start');
+      L.push('  geom_point(data = marks[marks$kind == "END", ], aes(x = day), shape = 16, size = 3, colour = "black") +   # black circle = response episode end');
+      L.push('  geom_point(data = swim[subj$durable[match(swim$USUBJID, subj$USUBJID)], ],');
+      L.push('             aes(x = months), shape = 15, size = 4, colour = "black") +   # square = durable responder');
+      L.push('  geom_text(data = swim[subj$ongoing[match(swim$USUBJID, subj$USUBJID)], ],');
+      L.push('            aes(x = months, label = "\\u2192"), hjust = -0.4, size = 5) +   # arrow = still responding');
+    }
+    L.push('  labs(title = title, subtitle = subtitle, x = xlab, y = ylab, colour = group_var) +');
+    L.push('  theme_minimal()');
+    L.push('ggsave(outfile, plot = p, width = fig_width, height = fig_height, dpi = 150)');
+    return L.join('\n') + '\n';
+  }
+
+  /* Waterfall (SAS): best percent change per subject, coloured by best
+   * overall response. Percent change comes from ADTR first; ADRS is the
+   * fallback — the code below reads the source this analysis used. */
+  function buildWfSas(res) {
+    var src = res.pchg.source; // 'ADTR' or 'ADRS'
+    var code = res.pchg.code;
+    var borCode = res.bor ? res.bor.code : 'OVR';
+    var extra = ['Percent change from ' + src + ' parameter ' + code + ' (best change per subject).'];
+    if (res.bor) extra.push('Bars coloured by best overall response, from ADRS parameter ' + borCode + '.');
+    var L = sasHeader('Waterfall plot (SAS)', res, extra);
+    L.push('/* ---------- PARAMETERS — edit these, nothing else ---------- */');
+    L.push('%LET ADAM     = /path/to/adam;   /* Folder holding the ADaM XPT files. The only path to set. */');
+    L.push('%LET PARAMCD  = ' + res.paramcd + ';   /* Endpoint parameter code (this analysis: ' + res.paramLabel + '). */');
+    L.push('%LET PCHGSRC  = ' + src + ';   /* Percent-change source: ADTR first, ADRS as the fallback. */');
+    L.push('%LET PCHGCODE = ' + code + ';   /* Percent-change parameter code in &PCHGSRC. */');
+    L.push('%LET BORCODE  = ' + borCode + ';   /* Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE). */');
+    L.push('%LET TITLE    = Waterfall plot: ' + res.paramLabel + ';   /* Plot title. */');
+    L.push('%LET SUBTITLE = ' + res.studyLabel + ';   /* Plot subtitle. */');
+    L.push('%LET XLABEL   = Subject;   /* X-axis label. */');
+    L.push('%LET YLABEL   = Best percent change from baseline (%);   /* Y-axis label. */');
+    ['CR', 'PR', 'SD', 'PD', 'NE'].forEach(function (cat) {
+      L.push('%LET COL_' + cat + ' = ' + respColor(cat) + ';   /* Bar colour for ' + cat + ' (#RRGGBB). */');
+    });
+    L.push('%LET OUTFILE  = efficacy-agent-waterfall-plot;   /* Output image name (no extension; PNG by default). */');
+    L.push('%LET FIGWIDTH = 960;   /* Output image width in pixels. */');
+    L.push('%LET FIGHEIGHT = 560;   /* Output image height in pixels. */');
+    L.push('');
+    L.push('/* --- 1. Read the data: best percent change per subject --- */');
+    L.push('/* Best = the smallest (most negative) percent change across the visits.');
+    L.push('   ADTR is tried first; when it has no usable percent-change parameter');
+    L.push('   the same code runs against ADRS instead. */');
+    L.push('libname adam xport "&ADAM";');
+    L.push('proc sql;');
+    L.push('  create table best as');
+    L.push('  select usubjid, min(aval) as pchg from adam.&PCHGSRC');
+    L.push('  where paramcd = "&PCHGCODE" group by usubjid;');
+    L.push('quit;');
+    if (res.bor) {
+      L.push('');
+      L.push('/* --- 2. Best overall response per subject --- */');
+      L.push('/* Best = the lowest-ranked AVALC across the response rows:');
+      L.push('   CR < PR < SD < PD < NE. */');
+      L.push('proc sql;');
+      L.push('  create table bor as');
+      L.push('  select usubjid,');
+      L.push('    case min(case avalc when "CR" then 0 when "PR" then 1 when "SD" then 2');
+      L.push('      when "PD" then 3 when "NE" then 4 else 5 end)');
+      L.push('      when 0 then "CR" when 1 then "PR" when 2 then "SD"');
+      L.push('      when 3 then "PD" when 4 then "NE" else "NE" end as bor');
+      L.push('  from adam.adrs where paramcd = "&BORCODE" group by usubjid;');
+      L.push('quit;');
+      L.push('data wf; merge best(in=a) bor; by usubjid; if a; run;');
+    } else {
+      L.push('data wf; set best; bor = "NE"; run;');
+    }
+    L.push('proc sort data=wf; by pchg; run; /* most shrinkage on the left */');
+    L.push('');
+    L.push('/* --- 3. Plot it --- */');
+    L.push('/* VBAR with GROUP colours the bars by best overall response; the');
+    L.push('   attribute map ties each response value to its colour. The');
+    L.push('   -30% line is the partial-response threshold, +20% progression. */');
+    L.push('data attrmap;');
+    L.push('  length id $8 value $8 fillcolor $9; id = "bor";');
+    ['CR', 'PR', 'SD', 'PD', 'NE'].forEach(function (cat) {
+      L.push('  value = "' + cat + '"; fillcolor = "&COL_' + cat + '"; output;');
+    });
+    L.push('run;');
+    L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+    L.push('proc sgplot data=wf dattrmap=attrmap noborder;');
+    L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+    L.push('  vbar usubjid / response=pchg group=bor attrid=bor grouporder=data');
+    L.push('    fillattrs=(transparency=0) dataskin=none;');
+    L.push('  refline -30 / axis=y lineattrs=(pattern=2 color=&COL_CR) label="Partial response (-30%)";');
+    L.push('  refline 20 / axis=y lineattrs=(pattern=2 color=&COL_PD) label="Progression (+20%)";');
+    L.push('  xaxis label="&XLABEL" display=(noticks novalues);');
+    L.push('  yaxis label="&YLABEL";');
+    L.push('run;');
+    L.push('title;');
+    return L.join('\n') + '\n';
+  }
+
+  /* Waterfall (R). */
+  function buildWfR(res) {
+    var src = res.pchg.source;
+    var code = res.pchg.code;
+    var borCode = res.bor ? res.bor.code : 'OVR';
+    var extra = ['Percent change from ' + src + ' parameter ' + code + ' (best change per subject).'];
+    if (res.bor) extra.push('Bars coloured by best overall response, from ADRS parameter ' + borCode + '.');
+    var L = rHeader('Waterfall plot (R)', res, extra);
+    L.push('# ---------- PARAMETERS — edit these, nothing else ----------');
+    L.push('adam_dir   <- "/path/to/adam"   # Folder holding the ADaM XPT files. The only path to set.');
+    L.push('paramcd    <- ' + rQ(res.paramcd) + '   # Endpoint parameter code (this analysis: ' + res.paramLabel + ').');
+    L.push('pchgsrc    <- ' + rQ(src) + '   # Percent-change source: "ADTR" first, "ADRS" as the fallback.');
+    L.push('pchg_code  <- ' + rQ(code) + '   # Percent-change parameter code in pchgsrc.');
+    L.push('bor_code   <- ' + rQ(borCode) + '   # Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE).');
+    L.push('title      <- ' + rQ('Waterfall plot: ' + res.paramLabel) + '   # Plot title.');
+    L.push('subtitle   <- ' + rQ(res.studyLabel) + '   # Plot subtitle.');
+    L.push('xlab       <- "Subject"   # X-axis label.');
+    L.push('ylab       <- "Best percent change from baseline (%)"   # Y-axis label.');
+    L.push('bor_colors <- c(' + ['CR', 'PR', 'SD', 'PD', 'NE'].map(function (cat) {
+      return rQ(cat) + ' = ' + rQ(respColor(cat));
+    }).join(', ') + ')   # One colour per best overall response (#RRGGBB).');
+    L.push('outfile    <- "efficacy-agent-waterfall-plot.png"   # Output image file.');
+    L.push('fig_width  <- 10   # Output image width in inches.');
+    L.push('fig_height <- 5.8   # Output image height in inches.');
+    L.push('');
+    L.push('library(haven)   # read_xpt');
+    L.push('library(dplyr)   # data wrangling');
+    L.push('library(ggplot2) # the plot');
+    L.push('');
+    L.push('# --- 1. Read the data: best percent change per subject ---');
+    L.push('# Best = the smallest (most negative) percent change across the visits.');
+    L.push('pch <- read_xpt(file.path(adam_dir, paste0(pchgsrc, ".xpt")))');
+    L.push('best <- pch %>%');
+    L.push('  filter(PARAMCD == pchg_code) %>%');
+    L.push('  group_by(USUBJID) %>%');
+    L.push('  summarise(pchg = min(AVAL), .groups = "drop")');
+    if (res.bor) {
+      L.push('');
+      L.push('# --- 2. Best overall response per subject ---');
+      L.push('# Best = the lowest-ranked AVALC: CR < PR < SD < PD < NE.');
+      L.push('adrs <- read_xpt(file.path(adam_dir, "ADRS.xpt"))');
+      L.push('rank <- c(CR = 0, PR = 1, SD = 2, PD = 3, NE = 4)');
+      L.push('bor <- adrs %>%');
+      L.push('  filter(PARAMCD == bor_code, AVALC %in% names(rank)) %>%');
+      L.push('  mutate(r = rank[AVALC]) %>%');
+      L.push('  group_by(USUBJID) %>%');
+      L.push('  summarise(bor = names(rank)[which.min(r)], .groups = "drop")');
+      L.push('wf <- best %>% left_join(bor, by = "USUBJID") %>% arrange(pchg)   # most shrinkage on the left');
+      L.push('wf$USUBJID <- factor(wf$USUBJID, levels = wf$USUBJID)');
+    } else {
+      L.push('wf <- best %>% mutate(bor = "NE") %>% arrange(pchg)');
+      L.push('wf$USUBJID <- factor(wf$USUBJID, levels = wf$USUBJID)');
+    }
+    L.push('');
+    L.push('# --- 3. Plot it ---');
+    L.push('p <- ggplot(wf, aes(x = USUBJID, y = pchg, fill = bor)) +');
+    L.push('  geom_col() +');
+    L.push('  geom_hline(yintercept = -30, linetype = "dashed", colour = bor_colors["CR"]) +   # partial response');
+    L.push('  geom_hline(yintercept = 20, linetype = "dashed", colour = bor_colors["PD"]) +    # progression');
+    L.push('  scale_fill_manual(values = bor_colors) +');
+    L.push('  labs(title = title, subtitle = subtitle, x = xlab, y = ylab, fill = "Best response") +');
+    L.push('  theme_minimal() + theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())');
+    L.push('ggsave(outfile, plot = p, width = fig_width, height = fig_height, dpi = 150)');
+    return L.join('\n') + '\n';
+  }
+
+  /* Spider plot (SAS): percent change over weeks, one line per subject
+   * coloured by best overall response, with the end symbol at each
+   * line's last point (see the app's spider legend for the rule). */
+  function buildSpSas(res) {
+    var src = res.pchg.source;
+    var code = res.pchg.code;
+    var borCode = res.bor ? res.bor.code : 'OVR';
+    var extra = ['Percent change from ' + src + ' parameter ' + code + ', weeks on the x-axis (ADY / 7).'];
+    if (res.bor) extra.push('Lines coloured by best overall response, from ADRS parameter ' + borCode + '.');
+    var L = sasHeader('Spider plot (SAS)', res, extra);
+    L.push('/* ---------- PARAMETERS — edit these, nothing else ---------- */');
+    L.push('%LET ADAM     = /path/to/adam;   /* Folder holding the ADaM XPT files. The only path to set. */');
+    L.push('%LET PARAMCD  = ' + res.paramcd + ';   /* Endpoint parameter code (this analysis: ' + res.paramLabel + '). */');
+    L.push('%LET PCHGSRC  = ' + src + ';   /* Percent-change source: ADTR first, ADRS as the fallback. */');
+    L.push('%LET PCHGCODE = ' + code + ';   /* Percent-change parameter code in &PCHGSRC. */');
+    L.push('%LET BORCODE  = ' + borCode + ';   /* Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE). */');
+    L.push('%LET TITLE    = Tumor Response by Week;   /* Plot title. */');
+    L.push('%LET SUBTITLE = ' + res.studyLabel + ';   /* Plot subtitle. */');
+    L.push('%LET XLABEL   = Week;   /* X-axis label. */');
+    L.push('%LET YLABEL   = Percent change from baseline (%);   /* Y-axis label. */');
+    ['CR', 'PR', 'SD', 'PD', 'NE'].forEach(function (cat) {
+      L.push('%LET COL_' + cat + ' = ' + spiderRespColor(cat) + ';   /* Line colour for ' + cat + ' (#RRGGBB). */');
+    });
+    L.push('%LET OUTFILE  = efficacy-agent-spider-plot;   /* Output image name (no extension; PNG by default). */');
+    L.push('%LET FIGWIDTH = 960;   /* Output image width in pixels. */');
+    L.push('%LET FIGHEIGHT = 560;   /* Output image height in pixels. */');
+    L.push('');
+    L.push('/* --- 1. Read the data: percent change by week --- */');
+    L.push('/* Week is ADY / 7. One row per subject and visit; the line breaks');
+    L.push('   where a visit is missing. */');
+    L.push('libname adam xport "&ADAM";');
+    L.push('data sp;');
+    L.push('  set adam.&PCHGSRC;');
+    L.push('  where paramcd = "&PCHGCODE";');
+    L.push('  week = ady / 7;');
+    L.push('  keep usubjid week aval;');
+    L.push('run;');
+    if (res.bor) {
+      L.push('');
+      L.push('/* --- 2. Best overall response + the end symbol --- */');
+      L.push('/* Best = the lowest-ranked AVALC: CR < PR < SD < PD < NE. The end');
+      L.push('   lesions (last PD and the last change is at least +20%), \u2021');
+      L.push('   (double dagger) growth in non-target lesions (last PD without');
+      L.push('   target growth). The symbols need a UTF-8 SAS session; in a');
+      L.push('   single-byte session replace them with plain text. */');
+      L.push('proc sql;');
+      L.push('  create table bor as');
+      L.push('  select usubjid,');
+      L.push('    case min(case avalc when "CR" then 0 when "PR" then 1 when "SD" then 2');
+      L.push('      when "PD" then 3 when "NE" then 4 else 5 end)');
+      L.push('      when 0 then "CR" when 1 then "PR" when 2 then "SD"');
+      L.push('      when 3 then "PD" when 4 then "NE" else "NE" end as bor');
+      L.push('  from adam.adrs where paramcd = "&BORCODE" group by usubjid;');
+      L.push('quit;');
+      L.push('proc sort data=adam.adrs(keep=usubjid paramcd avalc ady) out=ovr; by usubjid ady;');
+      L.push('  where paramcd = "&BORCODE" and avalc in ("CR" "PR" "SD" "PD" "NE");');
+      L.push('run;');
+      L.push('data lastovr; set ovr; by usubjid; if last.usubjid; keep usubjid avalc; rename avalc=lastcat; run;');
+      L.push('proc sort data=sp; by usubjid week; run;');
+      L.push('data lastpt; set sp; by usubjid; if last.usubjid; keep usubjid week aval; rename aval=lastchg week=lastweek; run;');
+      L.push('data ends;');
+      L.push('  merge lastpt(in=a) lastovr bor; by usubjid; if a;');
+      L.push('  length symbol $4;');
+      L.push('  if lastcat = "PD" then symbol = ifc(lastchg >= 20, "†", "‡");');
+      L.push('  else if lastcat in ("CR" "PR" "SD") then symbol = "→";');
+      L.push('  else symbol = "";');
+      L.push('run;');
+      L.push('data sp; merge sp(in=a) bor; by usubjid; if a; run;');
+    }
+    L.push('');
+    L.push('/* --- 3. Plot it --- */');
+    L.push('/* The attribute map ties each response value to its line colour, so');
+    L.push('   the colours follow the response whatever order SAS sorts it in. */');
+    L.push('data attrmap;');
+    L.push('  length id $8 value $8 linecolor $9 fillcolor $9; id = "bor";');
+    ['CR', 'PR', 'SD', 'PD', 'NE'].forEach(function (cat) {
+      L.push('  value = "' + cat + '"; linecolor = "&COL_' + cat + '"; fillcolor = "&COL_' + cat + '"; output;');
+    });
+    L.push('run;');
+    L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+    L.push('proc sgplot data=sp dattrmap=attrmap noborder;');
+    L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+    L.push('  series x=week y=aval / group=bor attrid=bor lineattrs=(thickness=2);');
+    L.push('  scatter x=week y=aval / group=bor attrid=bor markerattrs=(size=7);');
+    if (res.bor) {
+      L.push('  text x=lastweek y=lastchg text=symbol / data=ends contributeoffsets=none textattrs=(size=13);');
+    }
+    L.push('  refline -30 / axis=y lineattrs=(pattern=2 color=&COL_CR) label="Partial response (-30%)";');
+    L.push('  refline 20 / axis=y lineattrs=(pattern=2 color=&COL_PD) label="Progression (+20%)";');
+    L.push('  refline 0 / axis=y lineattrs=(color=black);');
+    L.push('  xaxis label="&XLABEL";');
+    L.push('  yaxis label="&YLABEL";');
+    L.push('  keylegend / location=inside position=topright across=1;');
+    L.push('run;');
+    L.push('title;');
+    return L.join('\n') + '\n';
+  }
+
+  /* Spider plot (R). */
+  function buildSpR(res) {
+    var src = res.pchg.source;
+    var code = res.pchg.code;
+    var borCode = res.bor ? res.bor.code : 'OVR';
+    var extra = ['Percent change from ' + src + ' parameter ' + code + ', weeks on the x-axis (ADY / 7).'];
+    if (res.bor) extra.push('Lines coloured by best overall response, from ADRS parameter ' + borCode + '.');
+    var L = rHeader('Spider plot (R)', res, extra);
+    L.push('# ---------- PARAMETERS — edit these, nothing else ----------');
+    L.push('adam_dir   <- "/path/to/adam"   # Folder holding the ADaM XPT files. The only path to set.');
+    L.push('paramcd    <- ' + rQ(res.paramcd) + '   # Endpoint parameter code (this analysis: ' + res.paramLabel + ').');
+    L.push('pchgsrc    <- ' + rQ(src) + '   # Percent-change source: "ADTR" first, "ADRS" as the fallback.');
+    L.push('pchg_code  <- ' + rQ(code) + '   # Percent-change parameter code in pchgsrc.');
+    L.push('bor_code   <- ' + rQ(borCode) + '   # Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE).');
+    L.push('title      <- "Tumor Response by Week"   # Plot title.');
+    L.push('subtitle   <- ' + rQ(res.studyLabel) + '   # Plot subtitle.');
+    L.push('xlab       <- "Week"   # X-axis label.');
+    L.push('ylab       <- "Percent change from baseline (%)"   # Y-axis label.');
+    L.push('bor_colors <- c(' + ['CR', 'PR', 'SD', 'PD', 'NE'].map(function (cat) {
+      return rQ(cat) + ' = ' + rQ(spiderRespColor(cat));
+    }).join(', ') + ')   # One colour per best overall response (#RRGGBB).');
+    L.push('outfile    <- "efficacy-agent-spider-plot.png"   # Output image file.');
+    L.push('fig_width  <- 10   # Output image width in inches.');
+    L.push('fig_height <- 5.8   # Output image height in inches.');
+    L.push('');
+    L.push('library(haven)   # read_xpt');
+    L.push('library(dplyr)   # data wrangling');
+    L.push('library(ggplot2) # the plot');
+    L.push('');
+    L.push('# --- 1. Read the data: percent change by week ---');
+    L.push('# Week is ADY / 7. One row per subject and visit.');
+    L.push('pch <- read_xpt(file.path(adam_dir, paste0(pchgsrc, ".xpt")))');
+    L.push('sp <- pch %>%');
+    L.push('  filter(PARAMCD == pchg_code) %>%');
+    L.push('  mutate(week = ADY / 7) %>%');
+    L.push('  select(USUBJID, week, pchg = AVAL) %>%');
+    L.push('  arrange(USUBJID, week)');
+    if (res.bor) {
+      L.push('');
+      L.push('# --- 2. Best overall response + the end symbol ---');
+      L.push('# Best = the lowest-ranked AVALC: CR < PR < SD < PD < NE. The end symbol');
+      L.push('# comes from the subject\'s LAST response assessment: -> ongoing,');
+      L.push('# dagger = growth in target lesions (last PD and last change >= +20%),');
+      L.push('# double dagger = growth in non-target lesions.');
+      L.push('adrs <- read_xpt(file.path(adam_dir, "ADRS.xpt"))');
+      L.push('rank <- c(CR = 0, PR = 1, SD = 2, PD = 3, NE = 4)');
+      L.push('bor <- adrs %>%');
+      L.push('  filter(PARAMCD == bor_code, AVALC %in% names(rank)) %>%');
+      L.push('  mutate(r = rank[AVALC]) %>%');
+      L.push('  group_by(USUBJID) %>%');
+      L.push('  summarise(bor = names(rank)[which.min(r)], .groups = "drop")');
+      L.push('lastovr <- adrs %>%');
+      L.push('  filter(PARAMCD == bor_code, AVALC %in% names(rank)) %>%');
+      L.push('  arrange(USUBJID, ADY) %>% group_by(USUBJID) %>% slice_tail(n = 1) %>%');
+      L.push('  ungroup() %>% select(USUBJID, lastcat = AVALC)');
+      L.push('lastpt <- sp %>% group_by(USUBJID) %>% slice_tail(n = 1) %>% ungroup() %>%');
+      L.push('  select(USUBJID, lastweek = week, lastchg = pchg)');
+      L.push('ends <- lastpt %>% left_join(lastovr, by = "USUBJID") %>% mutate(');
+      L.push('  symbol = case_when(lastcat == "PD" & lastchg >= 20 ~ "\\u2020",');
+      L.push('                     lastcat == "PD" ~ "\\u2021",');
+      L.push('                     lastcat %in% c("CR", "PR", "SD") ~ "\\u2192",');
+      L.push('                     TRUE ~ ""))');
+      L.push('sp <- sp %>% left_join(bor, by = "USUBJID")');
+    } else {
+      L.push('sp$bor <- "NE"');
+    }
+    L.push('');
+    L.push('# --- 3. Plot it ---');
+    L.push('p <- ggplot(sp, aes(x = week, y = pchg, group = USUBJID, colour = bor)) +');
+    L.push('  geom_line(linewidth = 0.8, alpha = 0.75) +');
+    L.push('  geom_point(size = 2) +');
+    if (res.bor) {
+      L.push('  geom_text(data = ends, aes(x = lastweek, y = lastchg, label = symbol),');
+      L.push('            colour = "black", size = 5, hjust = -0.4, inherit.aes = FALSE) +');
+    }
+    L.push('  geom_hline(yintercept = -30, linetype = "dashed", colour = bor_colors["CR"]) +');
+    L.push('  geom_hline(yintercept = 20, linetype = "dashed", colour = bor_colors["PD"]) +');
+    L.push('  geom_hline(yintercept = 0, colour = "black") +');
+    L.push('  scale_colour_manual(values = bor_colors) +');
+    L.push('  labs(title = title, subtitle = subtitle, x = xlab, y = ylab, colour = "Best response") +');
+    L.push('  theme_minimal() + theme(legend.position = c(0.85, 0.85))');
+    L.push('ggsave(outfile, plot = p, width = fig_width, height = fig_height, dpi = 150)');
+    return L.join('\n') + '\n';
+  }
+
+  /* Bar charts (SAS): one generator per mode — response counts, AE
+   * incidence (top 10 terms, by arm), or the stratified outcome rate
+   * (outcome % by stratum level and arm). */
+  function buildBarsSas(res) {
+    var mode = barMode;
+    var extra = ['Bar-chart mode: ' + mode + '.'];
+    var L = sasHeader('Bar charts (' + mode + ') (SAS)', res, extra);
+    L.push('/* ---------- PARAMETERS — edit these, nothing else ---------- */');
+    L.push('%LET ADAM     = /path/to/adam;   /* Folder holding the ADaM XPT files. The only path to set. */');
+    L.push('%LET PARAMCD  = ' + res.paramcd + ';   /* Endpoint parameter code (this analysis: ' + res.paramLabel + '). */');
+    if (mode === 'response') {
+      L.push('%LET BORCODE  = ' + (res.bor ? res.bor.code : 'OVR') + ';   /* Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE). */');
+    } else if (mode === 'ae') {
+      L.push('%LET TOPN     = 10;   /* How many of the most frequent AE terms to show. */');
+    } else {
+      var defs = barDefaults(res.adsl);
+      var oc = barOutcomeCol || defs.outcome, sc = barStratCol || defs.strat;
+      L.push('%LET OUTCOME  = ' + (oc || 'PADUSE') + ';   /* Outcome column in ADSL (Y/N). */');
+      L.push('%LET STRAT    = ' + (sc || 'PRIRAD') + ';   /* Stratification column in ADSL. */');
+    }
+    L.push('%LET TITLE    = Bar charts: ' + res.paramLabel + ';   /* Plot title. */');
+    L.push('%LET SUBTITLE = ' + res.studyLabel + ';   /* Plot subtitle. */');
+    L.push('%LET OUTFILE  = efficacy-agent-bar-charts-' + mode + ';   /* Output image name (no extension; PNG by default). */');
+    L.push('%LET FIGWIDTH = 960;   /* Output image width in pixels. */');
+    L.push('%LET FIGHEIGHT = 480;   /* Output image height in pixels. */');
+    L.push('');
+    L.push('libname adam xport "&ADAM";');
+    if (mode === 'response') {
+      L.push('');
+      L.push('/* --- 1. Best overall response per subject, then counts --- */');
+      L.push('/* Best = the lowest-ranked AVALC: CR < PR < SD < PD < NE. */');
+      L.push('proc sql;');
+      L.push('  create table bor as');
+      L.push('  select usubjid,');
+      L.push('    case min(case avalc when "CR" then 0 when "PR" then 1 when "SD" then 2');
+      L.push('      when "PD" then 3 when "NE" then 4 else 5 end)');
+      L.push('      when 0 then "CR" when 1 then "PR" when 2 then "SD"');
+      L.push('      when 3 then "PD" when 4 then "NE" else "NE" end as bor');
+      L.push('  from adam.adrs where paramcd = "&BORCODE" group by usubjid;');
+      L.push('  create table counts as select bor, count(*) as n from bor group by bor;');
+      L.push('quit;');
+      L.push('data counts; set counts; rank = index("CRPRSDPDNE", bor); run;');
+      L.push('proc sort data=counts; by rank; run; /* CR, PR, SD, PD, NE order */');
+      L.push('');
+      L.push('/* --- 2. Plot it --- */');
+      L.push('data attrmap; length id $8 value $8 fillcolor $9; id = "bor";');
+      ['CR', 'PR', 'SD', 'PD', 'NE'].forEach(function (cat) {
+        L.push('  value = "' + cat + '"; fillcolor = "' + respColor(cat) + '"; output;');
+      });
+      L.push('run;');
+      L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+      L.push('proc sgplot data=counts dattrmap=attrmap;');
+      L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+      L.push('  vbar bor / response=n group=bor attrid=bor categoryorder=data datalabel;');
+      L.push('  yaxis label="Subjects";');
+      L.push('run;');
+    } else if (mode === 'ae') {
+      var aeArm = (res.adae && res.adae.length && ('TRTA' in res.adae[0])) ? 'TRTA'
+        : (res.adsl && res.adsl.length && ('TRT01P' in res.adsl[0]) ? 'TRT01P' : 'ARM');
+      L.push('');
+      L.push('/* --- 1. AE incidence: subjects with at least one event of the term --- */');
+      L.push('/* The arm comes from ' + aeArm + (aeArm === 'TRTA' ? ' in ADAE.' : aeArm === 'TRT01P' ? ' in ADSL (merged by USUBJID).' : ' in ADTTE (merged by USUBJID).'));
+      L.push('   Incidence is subjects with the event divided by subjects in the arm. */');
+      if (aeArm === 'TRT01P') {
+        L.push('proc sort data=adam.adae out=ae; by usubjid; run;');
+        L.push('proc sort data=adam.adsl(keep=usubjid trt01p) out=sl; by usubjid; run;');
+        L.push('data ae; merge ae(in=a) sl; by usubjid; if a; arm = trt01p; run;');
+      } else if (aeArm === 'ARM') {
+        L.push('proc sort data=adam.adae out=ae; by usubjid; run;');
+        L.push('proc sort data=adam.adtte(keep=usubjid trtp) out=tte; by usubjid; run;');
+        L.push('data ae; merge ae(in=a) tte; by usubjid; if a; arm = coalescec(trtp, "All subjects"); run;');
+        L.push('/* No TRTA in ADAE and no TRT01P in ADSL, so the arm comes from TRTP in ADTTE. */');
+      } else {
+        L.push('data ae; set adam.adae; arm = trta; run;');
+      }
+      L.push('proc sql;');
+      L.push('  create table terms as select aedecod, count(distinct usubjid) as n');
+      L.push('    from ae group by aedecod order by n desc;');
+      L.push('  create table top as select aedecod from terms(obs=&TOPN);');
+      L.push('  create table armn as select arm, count(distinct usubjid) as narm from ae group by arm;');
+      L.push('  create table cells as');
+      L.push('    select a.aedecod, a.arm, count(distinct a.usubjid) as n,');
+      L.push('           100 * count(distinct a.usubjid) / b.narm as pct');
+      L.push('    from ae a join armn b on a.arm = b.arm');
+      L.push('    where a.aedecod in (select aedecod from top)');
+      L.push('    group by a.aedecod, a.arm, b.narm;');
+      L.push('quit;');
+      L.push('');
+      L.push('/* --- 2. Plot it: grouped bars, one group per term, one bar per arm --- */');
+      L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+      L.push('proc sgplot data=cells;');
+      L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+      L.push('  vbar aedecod / response=pct group=arm groupdisplay=cluster datalabel;');
+      L.push('  yaxis label="Subjects with the event (%)";');
+      L.push('  xaxis label="Preferred term" fitpolicy=rotatethin;');
+      L.push('run;');
+    } else {
+      var so = stratifiedOutcome(res.adsl, res.adtte, barOutcomeCol || barDefaults(res.adsl).outcome,
+        barStratCol || barDefaults(res.adsl).strat);
+      var outVal = so ? so.outcomeVal : 'Y';
+      L.push('');
+      L.push('/* --- 1. Outcome rate by stratum level and arm --- */');
+      L.push('/* Rate = subjects with ' + (barOutcomeCol || '') + ' = "' + outVal + '" divided by subjects');
+      L.push('   with a non-missing outcome, within each stratum level and arm. */');
+      if (res.armVar === 'TRTP') {
+        L.push('proc sort data=adam.adtte(keep=usubjid paramcd trtp) out=tte; by usubjid;');
+        L.push('  where paramcd = "' + res.paramcd + '"; run;');
+        L.push('proc sort data=adam.adsl(keep=usubjid &OUTCOME &STRAT) out=sl; by usubjid; run;');
+        L.push('data cells;');
+        L.push('  merge tte(in=a) sl; by usubjid; if a;');
+        L.push('  arm = trtp;');
+        L.push('run;');
+      } else if (res.armVar === 'TRT01P') {
+        L.push('proc sort data=adam.adtte(keep=usubjid paramcd) out=tte; by usubjid;');
+        L.push('  where paramcd = "' + res.paramcd + '"; run;');
+        L.push('proc sort data=adam.adsl(keep=usubjid trt01p &OUTCOME &STRAT) out=sl; by usubjid; run;');
+        L.push('data cells;');
+        L.push('  merge tte(in=a) sl; by usubjid; if a;');
+        L.push('  arm = trt01p;');
+        L.push('run;');
+      } else {
+        L.push('proc sort data=adam.adtte(keep=usubjid paramcd) out=tte; by usubjid;');
+        L.push('  where paramcd = "' + res.paramcd + '"; run;');
+        L.push('proc sort data=adam.adsl(keep=usubjid &OUTCOME &STRAT) out=sl; by usubjid; run;');
+        L.push('data cells;');
+        L.push('  merge tte(in=a) sl; by usubjid; if a;');
+        L.push('  arm = "All subjects";');
+        L.push('run;');
+      }
+      L.push('proc sql;');
+      L.push('  create table rates as');
+      L.push('  select &STRAT as level, arm,');
+      L.push('         100 * sum(&OUTCOME = "' + outVal + '") / count(&OUTCOME) as pct,');
+      L.push('         count(*) as n');
+      L.push('  from cells where not missing(&OUTCOME) group by &STRAT, arm;');
+      L.push('quit;');
+      L.push('');
+      L.push('/* --- 2. Plot it: grouped bars, one group per stratum level --- */');
+      L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+      L.push('proc sgplot data=rates;');
+      L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+      L.push('  vbar level / response=pct group=arm groupdisplay=cluster datalabel;');
+      L.push('  yaxis label="Subjects with ' + (barOutcomeCol || '') + ' = ' + outVal + ' (%)";');
+      L.push('  xaxis label="&STRAT";');
+      L.push('run;');
+    }
+    L.push('title;');
+    return L.join('\n') + '\n';
+  }
+
+  /* Bar charts (R). */
+  function buildBarsR(res) {
+    var mode = barMode;
+    var extra = ['Bar-chart mode: ' + mode + '.'];
+    var L = rHeader('Bar charts (' + mode + ') (R)', res, extra);
+    L.push('# ---------- PARAMETERS — edit these, nothing else ----------');
+    L.push('adam_dir   <- "/path/to/adam"   # Folder holding the ADaM XPT files. The only path to set.');
+    L.push('paramcd    <- ' + rQ(res.paramcd) + '   # Endpoint parameter code (this analysis: ' + res.paramLabel + ').');
+    if (mode === 'response') {
+      L.push('bor_code   <- ' + rQ(res.bor ? res.bor.code : 'OVR') + '   # Response parameter code in ADRS (AVALC CR/PR/SD/PD/NE).');
+    } else if (mode === 'ae') {
+      L.push('top_n      <- 10   # How many of the most frequent AE terms to show.');
+    } else {
+      var defs = barDefaults(res.adsl);
+      var oc = barOutcomeCol || defs.outcome, sc = barStratCol || defs.strat;
+      L.push('outcome    <- ' + rQ(oc || 'PADUSE') + '   # Outcome column in ADSL (Y/N).');
+      L.push('strat      <- ' + rQ(sc || 'PRIRAD') + '   # Stratification column in ADSL.');
+    }
+    L.push('title      <- ' + rQ('Bar charts: ' + res.paramLabel) + '   # Plot title.');
+    L.push('subtitle   <- ' + rQ(res.studyLabel) + '   # Plot subtitle.');
+    L.push('outfile    <- "efficacy-agent-bar-charts-' + mode + '.png"   # Output image file.');
+    L.push('fig_width  <- 10   # Output image width in inches.');
+    L.push('fig_height <- 5   # Output image height in inches.');
+    L.push('');
+    L.push('library(haven)   # read_xpt');
+    L.push('library(dplyr)   # data wrangling');
+    L.push('library(ggplot2) # the plot');
+    L.push('');
+    if (mode === 'response') {
+      L.push('# --- 1. Best overall response per subject, then counts ---');
+      L.push('# Best = the lowest-ranked AVALC: CR < PR < SD < PD < NE.');
+      L.push('adrs <- read_xpt(file.path(adam_dir, "ADRS.xpt"))');
+      L.push('rank <- c(CR = 0, PR = 1, SD = 2, PD = 3, NE = 4)');
+      L.push('bor <- adrs %>%');
+      L.push('  filter(PARAMCD == bor_code, AVALC %in% names(rank)) %>%');
+      L.push('  mutate(r = rank[AVALC]) %>%');
+      L.push('  group_by(USUBJID) %>%');
+      L.push('  summarise(bor = names(rank)[which.min(r)], .groups = "drop")');
+      L.push('counts <- bor %>% count(bor, name = "n") %>% arrange(rank[bor])');
+      L.push('counts$bor <- factor(counts$bor, levels = counts$bor)   # CR, PR, SD, PD, NE order');
+      L.push('');
+      L.push('# --- 2. Plot it ---');
+      L.push('p <- ggplot(counts, aes(x = bor, y = n, fill = bor)) +');
+      L.push('  geom_col() + geom_text(aes(label = n), vjust = -0.4) +');
+      L.push('  scale_fill_manual(values = c(' + ['CR', 'PR', 'SD', 'PD', 'NE'].map(function (cat) {
+        return rQ(cat) + ' = ' + rQ(respColor(cat));
+      }).join(', ') + ')) +');
+      L.push('  labs(title = title, subtitle = subtitle, x = "Best overall response", y = "Subjects", fill = "Response") +');
+      L.push('  theme_minimal()');
+    } else if (mode === 'ae') {
+      L.push('# --- 1. AE incidence: subjects with at least one event of the term ---');
+      L.push('# The arm comes from TRTA in ADAE when present, else TRT01P in ADSL.');
+      L.push('adae <- read_xpt(file.path(adam_dir, "ADAE.xpt"))');
+      L.push('adtte <- read_xpt(file.path(adam_dir, "ADTTE.xpt"))');
+      if (res.armVar === 'TRTP') {
+        L.push('# Arm as the app resolves it: TRTP in ADTTE.');
+        L.push('adtte$arm <- adtte$TRTP');
+      } else if (res.armVar === 'TRT01P') {
+        L.push('# Arm as the app resolves it: TRT01P from ADSL, joined by subject.');
+        L.push('adsl <- read_xpt(file.path(adam_dir, "ADSL.xpt"))');
+        L.push('adtte <- adtte %>% left_join(adsl %>% select(USUBJID, TRT01P), by = "USUBJID")');
+        L.push('adtte$arm <- adtte$TRT01P');
+      } else {
+        L.push('adtte$arm <- "All subjects"   # single-arm analysis');
+      }
+      if (res.adae && res.adae.length && ('TRTA' in res.adae[0])) {
+        L.push('adae$arm <- adae$TRTA');
+      } else {
+        L.push('adsl <- read_xpt(file.path(adam_dir, "ADSL.xpt"))');
+        L.push('adae <- adae %>% left_join(adsl %>% select(USUBJID, TRT01P), by = "USUBJID") %>%');
+        L.push('  mutate(arm = TRT01P)');
+      }
+      L.push('arm_n <- adtte %>% filter(PARAMCD == ' + rQ(res.paramcd) + ') %>%');
+      L.push('  count(arm, name = "n_arm")   # subjects per arm (arm as the app resolves it)');
+      L.push('terms <- adae %>% group_by(AEDECOD) %>%');
+      L.push('  summarise(n = n_distinct(USUBJID), .groups = "drop") %>%');
+      L.push('  arrange(desc(n)) %>% slice_head(n = top_n)');
+      L.push('cells <- adae %>%');
+      L.push('  filter(AEDECOD %in% terms$AEDECOD) %>%');
+      L.push('  group_by(AEDECOD, arm) %>%');
+      L.push('  summarise(n = n_distinct(USUBJID), .groups = "drop") %>%');
+      L.push('  left_join(arm_n, by = "arm") %>%');
+      L.push('  mutate(pct = 100 * n / n_arm)');
+      L.push('');
+      L.push('# --- 2. Plot it: grouped bars, one group per term, one bar per arm ---');
+      L.push('p <- ggplot(cells, aes(x = AEDECOD, y = pct, fill = arm)) +');
+      L.push('  geom_col(position = "dodge") + geom_text(aes(label = round(pct, 1)),');
+      L.push('    position = position_dodge(width = 0.9), vjust = -0.4, size = 3) +');
+      L.push('  labs(title = title, subtitle = subtitle, x = "Preferred term",');
+      L.push('       y = "Subjects with the event (%)", fill = "Arm") +');
+      L.push('  theme_minimal() + theme(axis.text.x = element_text(angle = 30, hjust = 1))');
+    } else {
+      var so = stratifiedOutcome(res.adsl, res.adtte, barOutcomeCol || barDefaults(res.adsl).outcome,
+        barStratCol || barDefaults(res.adsl).strat);
+      var outVal = so ? so.outcomeVal : 'Y';
+      L.push('# --- 1. Outcome rate by stratum level and arm ---');
+      L.push('# Rate = subjects with the outcome value divided by subjects with a');
+      L.push('# non-missing outcome, within each stratum level and arm.');
+      L.push('adsl <- read_xpt(file.path(adam_dir, "ADSL.xpt"))');
+      L.push('adtte <- read_xpt(file.path(adam_dir, "ADTTE.xpt"))');
+      if (res.armVar === 'TRTP') {
+        L.push('# Arm as the app resolves it: TRTP in ADTTE.');
+        L.push('adtte$arm <- adtte$TRTP');
+      } else if (res.armVar === 'TRT01P') {
+        L.push('# Arm as the app resolves it: TRT01P from ADSL, joined by subject.');
+        L.push('adtte <- adtte %>% left_join(adsl %>% select(USUBJID, TRT01P), by = "USUBJID")');
+        L.push('adtte$arm <- adtte$TRT01P');
+      } else {
+        L.push('adtte$arm <- "All subjects"   # single-arm analysis');
+      }
+      L.push('outcome_val <- ' + rQ(outVal) + '   # the outcome value counted as a "yes"');
+      L.push('cells <- adtte %>%');
+      L.push('  filter(PARAMCD == ' + rQ(res.paramcd) + ') %>%');
+      L.push('  left_join(adsl %>% select(USUBJID, all_of(c(outcome, strat))), by = "USUBJID") %>%');
+      L.push('  filter(!is.na(.data[[outcome]])) %>%');
+      L.push('  group_by(.data[[strat]], arm) %>%');
+      L.push('  summarise(pct = 100 * mean(.data[[outcome]] == outcome_val), n = n(), .groups = "drop")');
+      L.push('');
+      L.push('# --- 2. Plot it: grouped bars, one group per stratum level ---');
+      L.push('p <- ggplot(cells, aes(x = .data[[strat]], y = pct, fill = arm)) +');
+      L.push('  geom_col(position = "dodge") + geom_text(aes(label = round(pct, 1)),');
+      L.push('    position = position_dodge(width = 0.9), vjust = -0.4, size = 3) +');
+      L.push('  labs(title = title, subtitle = subtitle, x = strat,');
+      L.push('       y = paste0("Subjects with ", outcome, " = ", outcome_val, " (%)"), fill = "Arm") +');
+      L.push('  theme_minimal()');
+    }
+    L.push('ggsave(outfile, plot = p, width = fig_width, height = fig_height, dpi = 150)');
+    return L.join('\n') + '\n';
+  }
+
+  /* Forest plot (SAS / R): the estimates the app computed are written
+   * into the file as data — the code draws them, it does not re-derive
+   * the Newcombe / Woolf interval math (that is the app's job). */
+  function forestRowsForCode(res) {
+    if (forestMode === 'table') {
+      var valid = forestTableRows.filter(function (r) {
+        return r.label && r.est !== null && r.lo !== null && r.hi !== null;
+      });
+      var isRd = forestMeasure === 'RD';
+      return { rows: valid.map(function (r) {
+          return { label: r.label, est: r.est, lo: r.lo, hi: r.hi, n: r.n };
+        }),
+        method: 'User-supplied estimates (pasted table mode).',
+        measureLabel: isRd ? 'Rate difference' : forestMeasure === 'OR' ? 'Odds ratio' : 'Hazard ratio',
+        nullValue: isRd ? 0 : 1, isDiff: isRd, logScale: forestScale === 'log' };
+    }
+    var isDiff = forestEst === 'diff';
+    var d = forestDefaults(res);
+    if (!d.subgroup) return { rows: [], method: '', measureLabel: isDiff ? 'Response-rate difference' : 'Odds ratio', nullValue: isDiff ? 0 : 1, isDiff: isDiff, logScale: !isDiff };
+    var fc = forestComputed(res.adrs, res.adtte, res.adsl, d.subgroup, d.refArm);
+    if (!fc || !fc.rows.length) return { rows: [], method: '', measureLabel: isDiff ? 'Response-rate difference' : 'Odds ratio', nullValue: isDiff ? 0 : 1, isDiff: isDiff, logScale: !isDiff };
+    var method = isDiff
+      ? 'Newcombe 95% CI for the rate difference (built from the Wilson score interval of each arm\'s rate).'
+      : 'Woolf 95% CI for the odds ratio (logit method).';
+    if (fc.corrected) method += ' A +0.5 continuity correction was applied to the odds ratio where a 2x2 cell was zero.';
+    return {
+      rows: fc.rows.map(function (r) {
+        return { label: r.label, est: isDiff ? r.diff : r.or,
+          lo: isDiff ? r.diffLo : r.orLo, hi: isDiff ? r.diffHi : r.orHi, n: r.nT + r.nR };
+      }),
+      method: method + ' Subgroup: ' + d.subgroup + '. Reference arm: ' + d.refArm + '.',
+      measureLabel: isDiff ? 'Response-rate difference' : 'Odds ratio',
+      nullValue: isDiff ? 0 : 1, isDiff: isDiff, logScale: !isDiff
+    };
+  }
+  function forestDefaults(res) {
+    var ARM_COLS = ['ARM', 'TRTP', 'TRTA', 'TRT01P', 'TRT01A'];
+    var arms = sortedUniqueStrings(res.adtte.map(function (r) { return r.ARM; }));
+    var sub = forestSubgroup;
+    if (sub === null) {
+      var chars = charColumns(res.adsl).filter(function (c) { return ARM_COLS.indexOf(c.toUpperCase()) < 0; });
+      sub = chars.indexOf('DSTAGE') >= 0 ? 'DSTAGE' : (chars.length ? chars[0] : null);
+    }
+    var ref = forestRefArm;
+    if (ref === null) {
+      var placebo = null;
+      arms.forEach(function (a) { if (!placebo && a.toLowerCase().indexOf('placebo') >= 0) placebo = a; });
+      ref = placebo || arms.slice().sort()[0];
+    }
+    return { subgroup: sub, refArm: ref, arms: arms };
+  }
+  function buildForestSas(res) {
+    var f = forestRowsForCode(res);
+    var measure = f.measureLabel;
+    var extra = [measure + ' by subgroup' + (forestMode === 'table' ? ' (pasted table).' : ' (computed from the data).')];
+    if (f.method) extra.push('Method: ' + f.method);
+    var L = sasHeader('Forest plot (SAS)', res, extra);
+    L.push('/* ---------- PARAMETERS — edit these, nothing else ---------- */');
+    L.push('%LET ADAM     = /path/to/adam;   /* Folder holding the ADaM XPT files. (Not used below: the estimates are in this file.) */');
+    L.push('%LET PARAMCD  = ' + res.paramcd + ';   /* Endpoint parameter code (the response data belong to this endpoint). */');
+    L.push('%LET TITLE    = Forest plot: ' + measure + ';   /* Plot title. */');
+    L.push('%LET SUBTITLE = ' + res.studyLabel + ';   /* Plot subtitle. */');
+    L.push('%LET XLABEL   = ' + (f.isDiff ? 'Rate difference (treatment - reference)' : measure + ' (treatment / reference)') + ';   /* X-axis label. */');
+    L.push('%LET OUTFILE  = efficacy-agent-forest-plot-' + forestMode + ';   /* Output image name (no extension; PNG by default). */');
+    L.push('%LET FIGWIDTH = 960;   /* Output image width in pixels. */');
+    L.push('%LET FIGHEIGHT = 480;   /* Output image height in pixels. */');
+    L.push('');
+    L.push('/* --- 1. The estimates (as computed by the app) --- */');
+    L.push('/* Each row: the subgroup label, the point estimate, its 95% limits,');
+    L.push('   and the total N. ' + f.method + ' The code draws these numbers;');
+    L.push('   it does not re-derive the interval math. Estimates are descriptive');
+    L.push('   — no p-value is computed. */');
+    if (!f.rows.length) {
+      L.push('/* No estimates to draw in this analysis. */');
+      L.push('data est; length label $80; stop; run;');
+    } else {
+      L.push('data est;');
+      L.push('  length label $80;');
+      f.rows.forEach(function (r) {
+        L.push('  label=' + sasQ(r.label) + '; est=' + num4(r.est) + '; lo=' + num4(r.lo) + '; hi=' + num4(r.hi) + '; n=' + (r.n === null ? '.' : r.n) + '; output;');
+      });
+      L.push('run;');
+    }
+    L.push('');
+    L.push('/* --- 2. Plot it --- */');
+    L.push('ods graphics / reset width=&FIGWIDTH height=&FIGHEIGHT imagename="&OUTFILE";');
+    L.push('proc sgplot data=est;');
+    L.push('  title "&TITLE"; title2 "&SUBTITLE";');
+    L.push('  highlow y=label low=lo high=hi / lineattrs=(thickness=2);');
+    L.push('  scatter y=label x=est / markerattrs=(symbol=diamondfilled size=10);');
+    L.push('  refline ' + f.nullValue + ' / axis=x lineattrs=(pattern=2); /* no-difference line */');
+    L.push('  xaxis label="&XLABEL"' + (f.logScale ? ' type=log logstyle=logexpand' : '') + ';');
+    L.push('  yaxis label="" discreteorder=data reverse;');
+    L.push('run;');
+    L.push('title;');
+    return L.join('\n') + '\n';
+  }
+  function buildForestR(res) {
+    var f = forestRowsForCode(res);
+    var measure = f.measureLabel;
+    var extra = [measure + ' by subgroup' + (forestMode === 'table' ? ' (pasted table).' : ' (computed from the data).')];
+    if (f.method) extra.push('Method: ' + f.method);
+    var L = rHeader('Forest plot (R)', res, extra);
+    L.push('# ---------- PARAMETERS — edit these, nothing else ----------');
+    L.push('adam_dir   <- "/path/to/adam"   # Folder holding the ADaM XPT files. (Not used below: the estimates are in this file.)');
+    L.push('paramcd    <- ' + rQ(res.paramcd) + '   # Endpoint parameter code (the response data belong to this endpoint).');
+    L.push('title      <- ' + rQ('Forest plot: ' + measure) + '   # Plot title.');
+    L.push('subtitle   <- ' + rQ(res.studyLabel) + '   # Plot subtitle.');
+    L.push('xlab       <- ' + rQ(f.isDiff ? 'Rate difference (treatment - reference)' : measure + ' (treatment / reference)') + '   # X-axis label.');
+    L.push('outfile    <- "efficacy-agent-forest-plot-' + forestMode + '.png"   # Output image file.');
+    L.push('fig_width  <- 10   # Output image width in inches.');
+    L.push('fig_height <- 5   # Output image height in inches.');
+    L.push('');
+    L.push('library(ggplot2) # the plot');
+    L.push('');
+    L.push('# --- 1. The estimates (as computed by the app) ---');
+    L.push('# Each row: the subgroup label, the point estimate, its 95% limits,');
+    L.push('# and the total N. ' + f.method + ' The code draws these numbers;');
+    L.push('# it does not re-derive the interval math. No p-value is computed.');
+    if (!f.rows.length) {
+      L.push('# No estimates to draw in this analysis.');
+      L.push('est <- data.frame(label = character(), est = numeric(), lo = numeric(), hi = numeric(), n = numeric())');
+    } else {
+      L.push('est <- data.frame(');
+      L.push('  label = c(' + f.rows.map(function (r) { return rQ(r.label); }).join(', ') + '),');
+      L.push('  est   = c(' + f.rows.map(function (r) { return num4(r.est); }).join(', ') + '),');
+      L.push('  lo    = c(' + f.rows.map(function (r) { return num4(r.lo); }).join(', ') + '),');
+      L.push('  hi    = c(' + f.rows.map(function (r) { return num4(r.hi); }).join(', ') + '),');
+      L.push('  n     = c(' + f.rows.map(function (r) { return r.n === null ? 'NA' : r.n; }).join(', ') + '))');
+      L.push('est$label <- factor(est$label, levels = rev(est$label))');
+    }
+    L.push('');
+    L.push('# --- 2. Plot it ---');
+    L.push('p <- ggplot(est, aes(x = est, y = label)) +');
+    L.push('  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.2, linewidth = 1) +');
+    L.push('  geom_point(shape = 18, size = 4) +');
+    L.push('  geom_vline(xintercept = ' + f.nullValue + ', linetype = "dashed") +   # no-difference line');
+    if (f.logScale) L.push('  scale_x_log10() +');
+    L.push('  labs(title = title, subtitle = subtitle, x = xlab, y = NULL) +');
+    L.push('  theme_minimal()');
+    L.push('ggsave(outfile, plot = p, width = fig_width, height = fig_height, dpi = 150)');
+    return L.join('\n') + '\n';
+  }
+
+  /* ---- code-download dispatch ---- */
+  function codeBase(key) {
+    if (key === 'km') return 'km-plot';
+    if (key === 'swim') return 'swimmer-plot';
+    if (key === 'wf') return 'waterfall-plot';
+    if (key === 'spider') return 'spider-plot';
+    if (key === 'bars') return 'bar-charts-' + barMode;
+    if (key === 'forest') return 'forest-plot-' + forestMode;
+    return 'plot';
+  }
+  function codeFilename(key, lang) {
+    return 'efficacy-agent-' + codeBase(key) + (lang === 'sas' ? '.sas' : '.R');
+  }
+  function buildCode(key, lang) {
+    if (!lastRes) return null;
+    var fn = null;
+    if (key === 'km') fn = lang === 'sas' ? buildKmSas : buildKmR;
+    else if (key === 'swim') fn = lang === 'sas' ? buildSwimSas : buildSwimR;
+    else if (key === 'wf') fn = lang === 'sas' ? buildWfSas : buildWfR;
+    else if (key === 'spider') fn = lang === 'sas' ? buildSpSas : buildSpR;
+    else if (key === 'bars') fn = lang === 'sas' ? buildBarsSas : buildBarsR;
+    else if (key === 'forest') fn = lang === 'sas' ? buildForestSas : buildForestR;
+    if (!fn) return null;
+    return fn(lastRes);
+  }
+  function downloadCode(key, lang) {
+    var code = buildCode(key, lang);
+    if (!code) return false;
+    downloadBlob(new Blob([code], { type: 'text/plain;charset=utf-8' }), codeFilename(key, lang));
+    return true;
+  }
+
+  function downloadPanelPng(key) {
+    var svgs = panelSvgs(key);
+    if (!svgs.length) return Promise.resolve(false);
+    return rasterizeSvgs(svgs, 2).then(function (url) {
+      downloadDataUrl(url, dlFilename(key));
+      return true;
+    });
+  }
+  function reportPlots() {
+    /* Rasterise every plot that is currently rendered, in tab order,
+     * for the downloadable report. Each entry: {title, url}. */
+    var keys = [['km', 'Kaplan-Meier'], ['swim', 'Swimmer'], ['wf', 'Waterfall'],
+      ['spider', 'Spider'], ['bars', 'Bar charts'], ['forest', 'Forest plot']];
+    var jobs = keys.map(function (kv) {
+      var svgs = panelSvgs(kv[0]);
+      if (!svgs.length) return Promise.resolve(null);
+      return rasterizeSvgs(svgs, 2).then(function (url) { return { title: kv[1], url: url }; });
+    });
+    return Promise.all(jobs).then(function (out) { return out.filter(function (x) { return x; }); });
+  }
+  function buildReportHtml(res, plots) {
+    var stats = res.stats;
+    var armRows = stats.arms.map(function (a) {
+      return '<tr><td>' + esc(a.name) + '</td><td>' + a.n + '</td><td>' + a.events + '</td><td>' + a.censored + '</td><td>' + esc(medText(a)) + '</td></tr>';
+    }).join('');
+    var checkRows = res.checks.map(function (c) {
+      return '<tr><td>' + esc(c.name) + '</td><td>' + esc(pyStr(c.stated)) + '</td><td>' + esc(pyStr(c.actual)) + '</td><td>' + c.result + '</td></tr>';
+    }).join('');
+    var figs = plots.map(function (p) {
+      return '<h2>' + esc(p.title) + '</h2><img src="' + p.url + '" alt="' + esc(p.title) + '" style="max-width:100%;height:auto;">';
+    }).join('');
+    var direction = res.longerBetter ? 'Longer time to event is the benefit' : 'Shorter time means the event happened sooner';
+    var verdict = res.nPass === res.checks.length ? 'ALL CHECKS PASSED' : 'VERIFICATION FAILED — do not cite the read-out';
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
+      '<title>efficacy-agent report — ' + esc(res.paramLabel) + '</title>' +
+      '<style>body{font-family:Arial,Helvetica,sans-serif;color:#1c2733;line-height:1.6;max-width:960px;margin:0 auto;padding:24px}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{text-align:left;padding:8px 12px;border:1px solid #e3e8ee}th{background:#f3f4f6}.pass{color:#137333;font-weight:700}.fail{color:#dc2626;font-weight:700}h1{font-size:26px}h2{font-size:20px;margin-top:28px}.note{color:#5b6b7a;font-size:14px}</style></head><body>' +
+      '<h1>efficacy-agent report — ' + esc(res.paramLabel) + ' (' + esc(res.paramcd) + ')</h1>' +
+      '<p>Endpoint: ' + esc(res.paramLabel) + ' (' + esc(res.paramcd) + ') &middot; Study: ' + esc(res.studyLabel) + ' &middot; Direction: ' + esc(direction) + '</p>' +
+      '<p>Subjects: ' + stats.N + ' &middot; Events: ' + stats.events + ' &middot; Censored: ' + stats.censored + ' &middot; Arms: ' + stats.arms.length + ' &middot; Verification: ' + res.nPass + '/' + res.checks.length + ' checks passed</p>' +
+      '<h2>Per-arm summary</h2><table><tr><th>Arm</th><th>N</th><th>Events</th><th>Censored</th><th>Median time to event</th></tr>' + armRows + '</table>' +
+      figs +
+      '<h2>AI read-out</h2>' + res.paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') +
+      '<h2>Verification</h2><p class="' + (res.nPass === res.checks.length ? 'pass' : 'fail') + '">' + verdict + '</p>' +
+      '<p class="note">Every number in the read-out above was recomputed from the ADaM datasets with independent code. The only p-value computed is the log-rank test on the Kaplan-Meier plot (checked against an independent re-implementation in the verification table below). No hazard ratio or between-arm confidence interval is computed anywhere in this report.</p>' +
+      '<table><tr><th>Claim</th><th>Stated</th><th>Recomputed</th><th>Result</th></tr>' + checkRows + '</table>' +
+      '<h2>Notes and limitations</h2><ul>' + res.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' +
+      '<p class="note">Generated by efficacy-agent v0.1.1 in the browser — https://efficacy-agent.vercel.app/ — from the uploaded ADaM files.</p>' +
+      '</body></html>';
+  }
+  function downloadReport() {
+    if (!lastRes) return Promise.resolve(false);
+    return reportPlots().then(function (plots) {
+      var html = buildReportHtml(lastRes, plots);
+      downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), 'efficacy-agent-report.html');
+      return true;
+    });
+  }
+
   function figuresHtml(res) {
     if (activePlot === 'wf' && !res.wfSvg) activePlot = 'km';
     if (activePlot === 'spider' && !res.spSvg) activePlot = 'km';
     var kmVis = visibleKmArms(res);
+    /* Log-rank test across the VISIBLE arms (recomputed every render,
+     * so the arm picker and the two-arm compare update it): exactly 2
+     * arms = two-sample (1 df); more = global k-sample (k-1 df);
+     * fewer than 2 = none. Computed in renderKM if not passed. */
+    var kmLr = logrank(res.adtte, kmVis.map(function (v) { return v.arm.name; }));
     var kmSvg = renderKM(res.adtte, res.stats, res.paramLabel, res.studyLabel,
-      { visible: kmVis, preset: kmPreset, showCI: kmShowCI });
+      { visible: kmVis, preset: kmPreset, showCI: kmShowCI, logrank: kmLr });
     var swim = renderSwimmer(res.adtte, res.stats, res.paramLabel, res.studyLabel, res.swimGroupInfo, res.swimMarkers);
     var wf = res.pchg ? renderWaterfall(res.pchg, res.paramLabel, res.bor) : { svg: null };
-    var sp = res.pchg ? renderSpider(res.pchg, res.adtte, res.stats, res.paramLabel) : { svg: null, series: null };
+    var sp = res.pchg ? renderSpider(res.pchg, res.adtte, res.stats, res.paramLabel, res.bor) : { svg: null, series: null };
     var themeBtns = THEME_ORDER.map(function (name) {
       var dots = THEMES[name].arms.slice(0, 3).map(function (c) {
         return '<span style="background:' + c + '"></span>';
@@ -2348,19 +4183,40 @@
       ? 'Showing all ' + res.stats.arms.length + ' arm' + (res.stats.arms.length === 1 ? '' : 's') + '.'
       : 'Showing ' + kmVis.length + ' of ' + res.stats.arms.length + ' arms: ' +
         kmVis.map(function (v) { return v.arm.name; }).join(', ') + '.';
-    var kmPanel = kmControls + '<div class="fig">' + kmSvg + '</div>' +
+    /* Download buttons: one per plot that actually rendered (a tab
+     * showing a "needs data" note gets none), plus the report / print
+     * actions, which live above the tabs and are always shown. */
+    var dlBtn = function (key) {
+      return '<div class="dl-row"><button type="button" class="btn ghost sm dl-png" data-dl="' + key + '">Download PNG</button>' +
+        '<span class="dl-code-label">Code:</span>' +
+        '<button type="button" class="btn ghost sm dl-code" data-dl="' + key + '" data-lang="sas">SAS</button>' +
+        '<button type="button" class="btn ghost sm dl-code" data-dl="' + key + '" data-lang="r">R</button></div>';
+    };
+    var dlActions = '<div class="dl-actions">' +
+      '<button type="button" class="btn ghost sm" id="dl-report">Download report (.html)</button>' +
+      '<button type="button" class="btn ghost sm" id="dl-print">Print / Save as PDF</button></div>';
+    var barsPanel = barsHtml(res);
+    var forestPanel = forestHtml(res);
+    var lrNote = kmLr
+      ? ' Log-rank test across ' + kmLr.arms.join(', ') + ' (' + kmLr.df + ' df): ' + formatP(kmLr.p) +
+        ' — a test of whether the survival curves are equal, not a measure of how large any difference is.'
+      : '';
+    var kmPanel = kmControls + '<div class="fig">' + kmSvg + '</div>' + dlBtn('km') +
       '<p class="note">' + esc(shownNote) + ' The narration and verification below cover all arms.' +
-      (kmShowCI ? ' The shaded band is the 95% confidence interval of each arm\u2019s own survival probability (Greenwood, log\u2013log transform) — not a comparison between arms.' : '') + '</p>';
+      (kmShowCI ? ' The shaded band is the 95% confidence interval of each arm\u2019s own survival probability (Greenwood, log\u2013log transform) — not a comparison between arms.' : '') + esc(lrNote) + '</p>';
     return '<h3>Figures</h3>' +
       '<div class="theme-row"><span class="tlabel">Colour theme:</span>' + themeBtns + '</div>' +
+      dlActions +
       tabs + disNote +
       panel('km', kmPanel) +
-      panel('swim', '<div class="fig">' + swim.svg + '</div>' + groupLegend + swimCaption) +
-      panel('wf', wf.svg ? '<div class="fig">' + wf.svg + '</div>' : noAdrs) +
-      panel('bars', barsHtml(res)) +
-      panel('forest', forestHtml(res)) +
+      panel('swim', '<div class="fig">' + swim.svg + '</div>' + dlBtn('swim') + groupLegend + swimCaption) +
+      panel('wf', wf.svg ? '<div class="fig">' + wf.svg + '</div>' + dlBtn('wf') : noAdrs) +
+      panel('bars', barsPanel + (barsPanel.indexOf('<svg') >= 0 ? dlBtn('bars') : '')) +
+      panel('forest', forestPanel + (forestPanel.indexOf('<svg') >= 0 ? dlBtn('forest') : '')) +
       panel('spider', sp.svg
-        ? '<div class="fig">' + sp.svg + '</div>' +
+        ? '<div class="fig">' + sp.svg + '</div>' + dlBtn('spider') +
+          (sp.series && sp.series.hasSymbols
+            ? '<p class="note">Lines are coloured by best overall response. End symbols: \u2192 treatment ongoing at the last assessment; \u2020 growth in target lesions (last change at least +20%); \u2021 growth in non-target lesions (progression recorded without target growth).</p>' : '') +
           (sp.series && sp.series.singleVisit
             ? '<p class="note">Spider plot needs more than one visit per subject — showing single-visit points.</p>' : '')
         : noAdrs);
@@ -2429,7 +4285,7 @@
       '<h3>AI read-out</h3>' + res.paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') +
       '<h3>Verification</h3>' +
       '<p class="' + (res.nPass === res.checks.length ? 'pass' : 'fail') + ' verdict">' + verdict + '</p>' +
-      '<p class="note">Every number in the read-out above was recomputed from the ADaM datasets with independent code. No p-value, hazard ratio, or between-arm confidence interval is computed anywhere in this report. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm\u2019s own survival probability (Greenwood\u2019s formula, log\u2013log transform).</p>' +
+      '<p class="note">Every number in the read-out above was recomputed from the ADaM datasets with independent code. The only p-value computed is the log-rank test on the Kaplan-Meier plot (checked against an independent re-implementation in the verification table below). No hazard ratio or between-arm confidence interval is computed anywhere in this report. The optional shaded band on the Kaplan-Meier plot is the 95% confidence interval of each arm\u2019s own survival probability (Greenwood\u2019s formula, log\u2013log transform).</p>' +
       '<table class="data"><tr><th>Claim</th><th>Stated</th><th>Recomputed</th><th>Result</th></tr>' + checkRows + '</table>' +
       '<h3>Notes and limitations</h3><ul class="tight">' + notes + '</ul>';
     $('results').style.display = 'block';
@@ -2537,12 +4393,37 @@
      * on every run and theme change — delegate from the section itself. */
     $('results').addEventListener('click', function (e) {
       var t = e.target;
+      var dl = t.closest ? t.closest('.dl-png') : null;
+      if (dl) {
+        downloadPanelPng(dl.getAttribute('data-dl')).catch(function (err) { showError(err.message || String(err)); });
+        return;
+      }
+      var dc = t.closest ? t.closest('.dl-code') : null;
+      if (dc) {
+        if (!downloadCode(dc.getAttribute('data-dl'), dc.getAttribute('data-lang'))) {
+          showError('No analysis to export yet — run the tool first.');
+        }
+        return;
+      }
+      if (t.id === 'dl-report') {
+        downloadReport().catch(function (err) { showError(err.message || String(err)); });
+        return;
+      }
+      if (t.id === 'dl-print') { window.print(); return; }
       var tab = t.closest ? t.closest('.tab') : null;
       if (tab && !tab.disabled) showPlot(tab.getAttribute('data-plot'));
       var tb = t.closest ? t.closest('.theme-btn') : null;
       if (tb && !tb.classList.contains('km-preset')) setTheme(tb.getAttribute('data-theme'));
       var kp = t.closest ? t.closest('.km-preset') : null;
-      if (kp) { kmPreset = kp.getAttribute('data-preset'); rerenderFigures(); }
+      if (kp) {
+        kmPreset = kp.getAttribute('data-preset');
+        /* Each preset carries its canonical CI state: Survminer implies
+         * the band on (the reference figure's shaded bands are the point
+         * of the preset); the others default it off. The user can still
+         * switch the band with the checkbox afterwards. */
+        kmShowCI = !!KM_PRESETS[kmPreset].ciDefault;
+        rerenderFigures();
+      }
       if (t.id === 'forest-add-row') {
         forestTableRows.push({ label: '', est: null, lo: null, hi: null, n: null });
         rerenderFigures();
@@ -2640,6 +4521,10 @@
     resolveArm: resolveArm,
     kmCurve: kmCurve,
     kmCurveCI: kmCurveCI,
+    logrank: logrank,
+    logrankScratch: logrankScratch,
+    formatP: formatP,
+    chi2Sf: chi2Sf,
     kmMedian: kmMedian,
     KM_PRESETS: KM_PRESETS,
     KM_PRESET_ORDER: KM_PRESET_ORDER,
@@ -2647,7 +4532,7 @@
       return { preset: kmPreset, showCI: kmShowCI, compare: kmCompare,
                compareDefault: kmCompareDefault, hidden: kmHidden };
     },
-    setKmPreset: function (name) { if (KM_PRESETS[name]) { kmPreset = name; rerenderFigures(); } },
+    setKmPreset: function (name) { if (KM_PRESETS[name]) { kmPreset = name; kmShowCI = !!KM_PRESETS[name].ciDefault; rerenderFigures(); } },
     computeStats: computeStats,
     narrate: narrate,
     verify: verify,
@@ -2701,6 +4586,16 @@
     THEME_ORDER: THEME_ORDER,
     getTheme: function () { return currentTheme; },
     setTheme: setTheme,
+    downloadPanelPng: downloadPanelPng,
+    buildCode: buildCode,
+    downloadCode: downloadCode,
+    codeFilename: codeFilename,
+    /* Test-only: seed the current analysis so buildCode can run outside
+     * the browser (the page sets lastRes via renderResults). */
+    setLastRes: function (res) { lastRes = res; },
+    downloadReport: downloadReport,
+    dlFilename: dlFilename,
+    panelSvgs: panelSvgs,
     analyze: analyze,
     pyRound: pyRound,
     init: init
