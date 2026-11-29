@@ -6,5 +6,6 @@ dist/
 venv/
 *.html
 !demo_report.html
+!web/*.html
 .DS_Store
 demo_figures/

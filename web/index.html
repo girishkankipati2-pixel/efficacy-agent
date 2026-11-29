@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>efficacy-agent — AI-generated efficacy graphics straight from ADaM</title>
+<meta name="description" content="efficacy-agent turns ADaM time-to-event data (ADTTE + ADSL) into Kaplan-Meier curves, swimmer plots and waterfall plots, with a deterministic narration that verifies every number.">
+<style>
+  :root { --navy:#12263f; --blue:#1f6feb; --ink:#1c2733; --muted:#5b6b7a; --line:#e3e8ee; --bg:#f7f9fb; --card:#ffffff; --green:#137333; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); line-height:1.6; }
+  a { color:var(--blue); }
+  header { background:var(--navy); color:#fff; padding:56px 20px 48px; }
+  header .wrap, main .wrap, footer .wrap { max-width:920px; margin:0 auto; }
+  header h1 { margin:0 0 8px; font-size:42px; line-height:1.15; letter-spacing:-0.5px; }
+  header h1 code { font-size:0.72em; background:rgba(255,255,255,.12); padding:2px 10px; border-radius:6px; vertical-align:middle; }
+  header p { margin:0; font-size:19px; color:#c7d3e0; max-width:640px; }
+  .badge { display:inline-block; font-size:13px; font-weight:600; background:#1d9e57; color:#fff; padding:3px 10px; border-radius:999px; margin-bottom:14px; }
+  main { padding:36px 20px 56px; }
+  section { margin-bottom:44px; }
+  h2 { font-size:24px; margin:0 0 12px; letter-spacing:-0.3px; }
+  p.lede { font-size:17px; color:var(--muted); margin:0 0 20px; max-width:720px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  .card h3 { margin:0 0 6px; font-size:16px; }
+  .card p { margin:0; font-size:14.5px; color:var(--muted); }
+  figure { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin:0 0 16px; }
+  figure img { width:100%; height:auto; display:block; border-radius:6px; }
+  figcaption { font-size:14px; color:var(--muted); margin-top:10px; }
+  .report-cta { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px 22px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  .report-cta p { margin:0; font-size:15px; max-width:560px; }
+  .btn { display:inline-block; background:var(--blue); color:#fff; font-weight:600; text-decoration:none; padding:10px 18px; border-radius:8px; white-space:nowrap; }
+  .btn.ghost { background:#fff; color:var(--blue); border:1px solid var(--blue); }
+  pre { background:var(--navy); color:#dbe7f3; padding:16px 18px; border-radius:10px; overflow-x:auto; font-size:14.5px; margin:0; position:relative; }
+  pre code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .copy { position:absolute; top:10px; right:10px; background:rgba(255,255,255,.14); color:#fff; border:0; border-radius:6px; padding:5px 10px; font-size:12.5px; cursor:pointer; }
+  .note { font-size:14px; color:var(--muted); margin-top:10px; }
+  .checks { display:flex; flex-wrap:wrap; gap:8px 20px; margin:14px 0 0; padding:0; list-style:none; }
+  .checks li { font-size:14.5px; }
+  .checks li::before { content:"\2713  "; color:var(--green); font-weight:700; }
+  ul.tight { margin:0; padding-left:20px; }
+  ul.tight li { margin-bottom:6px; }
+  footer { border-top:1px solid var(--line); background:#fff; padding:28px 20px 36px; font-size:14px; color:var(--muted); }
+  footer p { margin:0 0 6px; }
+  @media (max-width:560px){ header h1{font-size:32px;} }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <span class="badge">v0.1.1 &middot; open source &middot; MIT</span>
+    <h1><code>efficacy-agent</code></h1>
+    <p>AI-generated efficacy graphics straight from ADaM. Kaplan-Meier curves, swimmer plots and waterfall plots &mdash; with a narration that verifies every number it states.</p>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <section>
+      <h2>What it does</h2>
+      <p class="lede">Point it at a study folder with ADSL and ADTTE. It renders the graphics a reviewer actually looks at, reads them back in plain language, and checks each narrated number against the datasets with independent code before writing the report.</p>
+      <div class="cards">
+        <div class="card"><h3>Kaplan-Meier</h3><p>Time-to-event curves by arm, with at-risk counts and medians.</p></div>
+        <div class="card"><h3>Swimmer plot</h3><p>One row per subject: time on study, event or censoring, by arm.</p></div>
+        <div class="card"><h3>Waterfall</h3><p>Percent change from baseline when ADRS response data are present.</p></div>
+        <div class="card"><h3>Verified narration</h3><p>A deterministic read-out of what the curves show &mdash; and what looks wrong.</p></div>
+      </div>
+      <ul class="checks">
+        <li>Every narrated number recomputed and checked (28/28 on the CDISC pilot)</li>
+        <li>Never computes a p-value, hazard ratio or confidence interval</li>
+        <li>Runs locally &mdash; your data never leaves your machine</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Live sample report</h2>
+      <p class="lede">The report below is the real output on the CDISC pilot study (CDISCPILOT01) &mdash; 254 subjects, time to first dermatologic event. The pilot is not oncology, and it has no ADRS, so there is no waterfall in this sample.</p>
+      <figure>
+        <img src="figure1-km-curve.png" alt="Kaplan-Meier curve: time to first dermatologic event by arm, medians 33 days (low dose), 36 days (high dose), not reached (placebo)">
+        <figcaption><strong>Figure 1 &mdash; Kaplan-Meier.</strong> Medians 33 days (Xanomeline Low Dose) and 36 days (High Dose); placebo median not reached. The report flags 16 subjects censored in the first 14 days.</figcaption>
+      </figure>
+      <figure>
+        <img src="figure2-swimmer-plot.png" alt="Swimmer plot: one row per subject showing time on study, event or censoring, by treatment arm">
+        <figcaption><strong>Figure 2 &mdash; Swimmer plot.</strong> One row per subject, ordered by time on study, coloured by event or censoring.</figcaption>
+      </figure>
+      <div class="report-cta">
+        <p><strong>See the full report</strong> &mdash; summary cards, per-arm table, the AI read-out and the 28/28 verification table, exactly as the tool writes it.</p>
+        <a class="btn" href="sample-report.html">Open the sample report</a>
+      </div>
+    </section>
+
+    <section>
+      <h2>Install &amp; run</h2>
+      <pre><button class="copy" onclick="navigator.clipboard.writeText(document.getElementById('cmd').innerText); this.textContent='Copied';">Copy</button><code id="cmd">pip install git+https://github.com/girishkankipati2-pixel/efficacy-agent.git
+efficacy-agent --study &lt;study-folder&gt; --out report.html</code></pre>
+      <p class="note">PyPI package (<code>cdisc-efficacy-agent</code>) coming soon. Requires Python 3.9+ and ADSL + ADTTE in XPT format at the study root or in <code>adam/</code>. ADRS is optional &mdash; a waterfall plot appears when a percent-change parameter exists.</p>
+    </section>
+
+    <section>
+      <h2>Links</h2>
+      <ul class="tight">
+        <li><a href="https://github.com/girishkankipati2-pixel/efficacy-agent">GitHub &mdash; efficacy-agent</a> (source, releases, issues)</li>
+        <li><a href="https://github.com/girishkankipati2-pixel/efficacy-agent/releases/tag/v0.1.1">Release v0.1.1</a></li>
+        <li>Companion paper: &ldquo;Let the Machine Read the Curve: AI-Generated Efficacy Graphics in Oncology&rdquo; &mdash; PharmaSUG 2027, Generative AI in Statistical Programming</li>
+        <li>Part of the open-source <code>cdisc-*</code> suite, alongside <a href="https://github.com/girishkankipati2-pixel/trace-agent">Trace Agent</a> (SDTM-to-ADaM traceability) and <a href="https://github.com/girishkankipati2-pixel/p21-triage">p21-triage</a> (Pinnacle 21 findings triage)</li>
+      </ul>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>efficacy-agent</strong> by Girish Kankipati, Independent, Seattle, WA &middot; MIT License</p>
+    <p>Demonstration data: CDISC SDTM/ADaM Pilot Project (CDISCPILOT01), published by CDISC for training and tool evaluation. No sponsor data was used.</p>
+  </div>
+</footer>
+</body>
+</html>
